@@ -457,3 +457,7 @@ code { font-family: var(--mono); color: var(--steel); font-size: 11px;
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Which code this server is running. "I don't see the button you just added"
+   has almost always meant a process started before the change. */
+.meta.build { color: var(--steel-dim); font-size: 11px; cursor: help; }

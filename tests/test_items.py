@@ -328,6 +328,69 @@ def test_separating_with_nowhere_to_stand_is_refused():
     assert "Nowhere to put them down" in body
 
 
+# ------------------------------------------------- one action per unit
+def test_pair_and_separate_cannot_walk_a_unit_across_the_board():
+    """The reported abuse: pair, separate a tile over, pair again, forever."""
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **{**UNIT, "p_name": "Chrom"})
+    paint(cid, 5, 6, "player:", **{**UNIT, "p_name": "Robin"})
+    paint(cid, 1, 1, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/pair",
+                data={"bid": bid, "unit": "Chrom", "ally": "Robin"})
+    client.post(f"/chapter/{cid}/play/separate",
+                data={"bid": bid, "unit": "Robin"})
+    # Both have now acted; a second cycle must be refused outright.
+    again = client.post(f"/chapter/{cid}/play/pair",
+                        data={"bid": bid, "unit": "Chrom", "ally": "Robin"}
+                        ).get_data(as_text=True)
+    assert "has already acted" in again
+    with webapp.app.app_context():
+        verbs = [r["verb"] for r in feawdb.battle_log(con(), bid)]
+    assert verbs.count("pair") == 1 and verbs.count("separate") == 1
+
+
+def test_an_exhausted_unit_is_refused_every_action():
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **{**UNIT, "p_name": "Chrom"})
+    paint(cid, 5, 6, "player:", **{**UNIT, "p_name": "Robin"})
+    paint(cid, 5, 4, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    for path, extra in [("attack", {"target": "Barb"}),
+                        ("pair", {"ally": "Robin"}),
+                        ("separate", {}),
+                        ("wait", {})]:
+        body = client.post(f"/chapter/{cid}/play/{path}",
+                           data={"bid": bid, "unit": "Chrom", **extra}
+                           ).get_data(as_text=True)
+        assert "has already acted" in body, path
+
+
+def test_the_panel_hides_actions_for_a_spent_unit():
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **{**UNIT, "p_name": "Chrom"})
+    paint(cid, 5, 4, "enemy:", **ENEMY)
+    bid = start(cid)
+    live = client.post(f"/chapter/{cid}/play/select",
+                       data={"bid": bid, "unit": "Chrom"}).get_data(as_text=True)
+    assert "Attack" in live and "Wait (end" in live
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    spent = client.post(f"/chapter/{cid}/play/select",
+                        data={"bid": bid, "unit": "Chrom"}).get_data(as_text=True)
+    assert "has already acted this turn" in spent
+    assert "Wait (end" not in spent
+
+
+def test_items_are_reachable_from_the_play_page():
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **{**UNIT, "p_name": "Chrom"})
+    paint(cid, 5, 4, "enemy:", **ENEMY)
+    start(cid)
+    page = client.get(f"/chapter/{cid}/play").get_data(as_text=True)
+    assert 'id="dlg-packs"' in page and "/packs" in page
+
+
 # ------------------------------------------------------- trading in battle
 def test_trading_in_battle_needs_adjacency_but_the_convoy_does_not():
     cid = chapter()

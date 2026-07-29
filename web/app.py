@@ -42,6 +42,33 @@ def db_path() -> str:
 
 DB_PATH = db_path()          # convenience for the __main__ banner
 
+
+def build_id() -> str:
+    """A short marker for which code this server is actually running.
+
+    Read once at import, deliberately: it identifies the process, and a
+    process does not pick up new code without a restart. "I don't see the
+    button you just added" has almost always meant a server started before
+    the change, and there was no way to tell from the screen.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        head = open(os.path.join(root, ".git", "HEAD")).read().strip()
+        if head.startswith("ref:"):
+            ref = head.split(None, 1)[1]
+            head = open(os.path.join(root, ".git", *ref.split("/"))).read().strip()
+        return head[:7]
+    except OSError:
+        # No git checkout (a copied folder, a zip). Fall back to something
+        # that still changes when the code does.
+        try:
+            return f"m{int(os.path.getmtime(os.path.abspath(__file__)))%100000:05d}"
+        except OSError:
+            return "unknown"
+
+
+BUILD = build_id()
+
 app = Flask(__name__)
 
 OBJECT_KINDS = ["village", "chest", "door", "destructible", "seize", "escape",
@@ -309,7 +336,7 @@ def page_context(cid, section):
     return dict(chapters=chapters(), chapter=chapter_row(cid), cid=cid,
                 rules=ruleset(), difficulties=DIFFICULTIES, modes=MODES,
                 runs=db.list_runs(con()), run=db.active_run(con()),
-                section=section)
+                build=BUILD, section=section)
 
 
 @app.route("/run/new", methods=["POST"])
@@ -902,6 +929,16 @@ def _movement(cid, name):
             (r["movement_type"] if r else "foot") or "foot")
 
 
+def already_acted(state, name):
+    """Has this unit spent its turn?
+
+    Every action that costs a turn has to ask. Pair and Separate did not, and
+    that is what let a pair walk the board: pair (spends the rider), separate
+    (puts them down a tile over), pair again -- forever, on turn one.
+    """
+    return name in state.moved
+
+
 def commit_move(cid, bid, state, name):
     """Apply the staged destination, if this unit has one. Returns an event.
 
@@ -988,6 +1025,9 @@ def play_attack(cid):
     foe = next((e for e in state.living_enemies() if e.label == target), None)
     if me is None or foe is None:
         return play_fragment(cid, bid, message="Nothing to attack.")
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
 
     moved = commit_move(cid, bid, state, name)
     rng_band = max(1, threat.manhattan(me.pos, foe.pos))
@@ -1022,6 +1062,9 @@ def play_pair(cid):
     bid = int(request.form["bid"])
     name, ally_name = request.form.get("unit", ""), request.form.get("ally", "")
     state = battle_state(cid, bid)
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
     moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     ally = next((p for p in state.living_players() if p.name == ally_name), None)
@@ -1065,6 +1108,9 @@ def play_separate(cid):
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
     grid = load_grid(cid)
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
     moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     if me is None or me.pair.support is None:
@@ -1099,6 +1145,9 @@ def play_trade(cid):
     bid = int(request.form["bid"])
     name, to = request.form.get("unit", ""), request.form.get("to", "")
     state = battle_state(cid, bid)
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
     # Trading does not end the turn, but it does happen from wherever the unit
     # is standing -- so the staged move is applied before adjacency is judged.
     moved = commit_move(cid, bid, state, name)
@@ -1135,6 +1184,9 @@ def play_use(cid):
     bid = int(request.form["bid"])
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
     moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     row = con().execute(
@@ -1164,6 +1216,9 @@ def play_wait(cid):
     bid = int(request.form["bid"])
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
+    if already_acted(state, name):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{name} has already acted this turn.")
     events = []
     ev = commit_move(cid, bid, state, name)
     if ev:

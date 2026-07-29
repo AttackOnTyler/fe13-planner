@@ -10,7 +10,7 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 225 passed
+uv run pytest                        # 229 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
@@ -19,7 +19,7 @@ uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, tea
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
 uv run python tests/test_play.py     # 29/29  staged moves, attacks, enemy phase, rewind
 uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill
-uv run python tests/test_items.py    # 23/23  items, packs, convoy, trading, pair/separate
+uv run python tests/test_items.py    # 27/27  items, convoy, trading, pair/separate, action guards
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -105,7 +105,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 225 tests
+tests/             one file per layer, 229 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -217,6 +217,39 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## One action per unit, and a build marker (v11)
+
+**Every action now checks whether the unit has already acted.** Attack and
+Wait did; Pair, Separate, Use and Trade did not, and that was a real exploit:
+pair (spends the rider), separate (puts them down a tile over), pair again --
+forever, on turn one. A unit could walk the length of the map without ever
+ending its turn. The panel also stops *offering* actions to a spent unit
+rather than only rejecting them on submit.
+
+Deliberately still permitted: pairing INTO an ally that has already acted.
+That is how Awakening behaves -- the mover spends its turn, the carrier does
+not -- and only the actor is guarded.
+
+**Item management reached the Play page.** Deciding what someone is carrying is
+a mid-battle decision, and it was only available from the map editor.
+
+**End turn lost its confirmation.** It was guarding an irreversible step that
+is no longer irreversible: Rewind takes the turn back.
+
+### `build` in the header
+
+A short commit marker for the code the *server process* is running. Almost
+every "I don't see the button you just added" has turned out to be a process
+started before the change, and nothing on screen could tell you. If it does
+not match `git rev-parse --short=7 HEAD`, restart the server. Falls back to a
+file-mtime marker outside a git checkout.
+
+This one is worth stating plainly as a working note: **verifying a route with
+an HTTP POST does not verify the button.** Several of these bugs survived a
+green test suite because the tests and my checks called the endpoints
+directly. The DOM-level checks -- clicking real buttons with `window.confirm`
+stubbed -- are what actually caught them.
 
 ## Rewinding a turn (v10)
 

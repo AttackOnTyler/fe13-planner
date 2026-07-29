@@ -24,8 +24,7 @@
       <button class="primary">Start over</button>
     </form>
     {% else %}
-    <form hx-post="{{ url_for('play_endturn', cid=cid) }}" hx-target="#play" class="inline-del"
-          hx-confirm="End your phase? The enemy phase rolls for real and damage is applied.">
+    <form hx-post="{{ url_for('play_endturn', cid=cid) }}" hx-target="#play" class="inline-del">
       <input type="hidden" name="bid" value="{{ bid }}">
       <button class="caution">End turn → enemy phase</button>
     </form>
@@ -118,9 +117,10 @@
       <input type="hidden" name="unit" value="{{ selected }}">
       <button>Cancel move</button>
     </form>
-    {% elif selected in state.moved %}
-    <p class="note"><span class="pill">done</span> This unit has already acted this turn.</p>
     {% endif %}
+    {% if selected in state.moved %}
+    <p class="note"><span class="pill">done</span> {{ selected }} has already acted this turn. Its action is spent — end the turn, pick another unit, or rewind.</p>
+    {% else %}
     {% if targets %}
     <p class="eyebrow">In reach</p>
     {% for t in targets %}
@@ -210,6 +210,8 @@
       <input type="hidden" name="unit" value="{{ selected }}">
       <button>Wait (end this unit's turn)</button>
     </form>
+    {% endif %}
+    <button type="button" style="margin-top:8px" onclick="document.getElementById('dlg-packs').showModal()">Items &amp; convoy…</button>
     {% else %}
     <p class="note">Click one of your units — on the map or in the strip above — to see where it can go and what it can hit.</p>
     {% endif %}

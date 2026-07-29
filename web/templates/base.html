@@ -55,6 +55,7 @@
   {% endif %}
   <span class="spacer"></span>
   {% if chapter %}<span class="meta">{{ chapter['width'] }}×{{ chapter['height'] }} · {{ chapter['deploy_slots'] }} slots · {{ chapter['objective'] }}</span>{% endif %}
+  {% if build %}<span class="meta build" title="Code this server is running. If it does not match your latest commit, restart it — a running process does not pick up new code.">build {{ build }}</span>{% endif %}
 </header>
 
 {% if chapter %}

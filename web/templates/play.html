@@ -2,6 +2,18 @@
 {% block body %}
 <div class="mapwork">
   <div id="play">{{ play_html|safe }}</div>
+
+  <!-- Item management belongs where you are fighting, not only in the map
+       editor: deciding what someone is carrying is a mid-battle decision. -->
+  <dialog id="dlg-packs">
+    <h2>Items &amp; convoy</h2>
+    <div id="packs" hx-get="{{ url_for('packs', cid=cid) }}" hx-trigger="load">
+      <p class="note">Loading…</p>
+    </div>
+    <div class="dlg-actions">
+      <button type="button" onclick="this.closest('dialog').close()">Done</button>
+    </div>
+  </dialog>
   {% if not bid %}
   <div class="brushbar">
     <p class="eyebrow">No battle running</p>
