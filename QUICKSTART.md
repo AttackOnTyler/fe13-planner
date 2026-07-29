@@ -33,7 +33,7 @@ htmx is vendored in `web/static/`, so the app works with no internet.
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 142 passed
+uv run pytest                    # 151 passed
 ```
 
 ```bash

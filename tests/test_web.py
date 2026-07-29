@@ -502,6 +502,86 @@ def test_fill_works_with_a_custom_terrain_and_leaves_units_alone():
     assert len(players) == 1 and players[0].pos == (2, 2)
 
 
+def test_fill_is_undoable():
+    cid = make_chapter(w=5, h=4)
+    paint(cid, 1, 1, "terrain:forest")
+    client.post(f"/chapter/{cid}/fill", data={"tool": "terrain:water"})
+    with webapp.app.app_context():
+        assert webapp.load_grid(cid).terrain((3, 3)).name == "water"
+    client.post(f"/chapter/{cid}/undo")
+    with webapp.app.app_context():
+        grid = webapp.load_grid(cid)
+        n = webapp.con().execute(
+            "SELECT COUNT(*) c FROM map_tiles WHERE chapter_id=?",
+            (cid,)).fetchone()["c"]
+    assert n == 1                                  # back to the single forest
+    assert grid.terrain((1, 1)).name == "forest"
+    assert grid.terrain((3, 3)).name == "plain"
+
+
+def test_undo_walks_back_several_edits_and_then_stops():
+    cid = make_chapter(w=5, h=4)
+    for tile in ((0, 0), (1, 0), (2, 0)):
+        paint(cid, tile[0], tile[1], "terrain:fort")
+    with webapp.app.app_context():
+        assert webapp.db.undo_depth(webapp.con(), cid) == 3
+    for expected in (2, 1, 0):
+        client.post(f"/chapter/{cid}/undo")
+        with webapp.app.app_context():
+            assert webapp.db.undo_depth(webapp.con(), cid) == expected
+    with webapp.app.app_context():
+        n = webapp.con().execute(
+            "SELECT COUNT(*) c FROM map_tiles WHERE chapter_id=?",
+            (cid,)).fetchone()["c"]
+    assert n == 0
+    # Undoing past the bottom is a no-op, not an error.
+    assert client.post(f"/chapter/{cid}/undo").status_code == 200
+
+
+def test_undo_restores_units_and_enemies_not_just_terrain():
+    cid = make_chapter()
+    paint(cid, 5, 5, "player:", **PLAYER)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    paint(cid, 4, 4, "erase:")
+    paint(cid, 5, 5, "erase:")            # remove Chrom
+    with webapp.app.app_context():
+        assert len(webapp.load_players(cid)) == 0
+    client.post(f"/chapter/{cid}/undo")
+    with webapp.app.app_context():
+        players = webapp.load_players(cid)
+        enemies = webapp.load_enemies(cid)
+    assert len(players) == 1 and players[0].name == "Chrom"
+    assert len(enemies) == 1
+
+
+def test_the_undo_stack_is_bounded():
+    """A full map copy per edit cannot be allowed to grow without limit."""
+    cid = make_chapter(w=4, h=4)
+    for i in range(webapp.db.UNDO_DEPTH + 6):
+        paint(cid, i % 4, (i // 4) % 4, "terrain:forest")
+    with webapp.app.app_context():
+        assert webapp.db.undo_depth(webapp.con(), cid) == webapp.db.UNDO_DEPTH
+
+
+def test_the_undo_button_says_what_it_will_undo():
+    cid = make_chapter(w=5, h=4)
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "Nothing to undo" in body and "disabled" in body
+    html = client.post(f"/chapter/{cid}/fill",
+                       data={"tool": "terrain:forest"}).get_data(as_text=True)
+    assert 'hx-swap-oob="true"' in html          # refreshes the out-of-band bar
+    assert "fill with forest" in html
+
+
+def test_the_fill_button_is_separated_from_the_placers_and_warns():
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "hx-confirm" in body and "EVERY tile" in body
+    # It must not sit in the same row as the placement buttons.
+    placers = body.split('class="placers"', 1)[1].split("</div>", 1)[0]
+    assert "/fill" not in placers
+
+
 # --------------------------------------------------------- moving your units
 def test_placing_a_unit_again_moves_it_rather_than_cloning_it():
     """Repositioning was the only way to try a formation, and it duplicated."""
@@ -512,6 +592,29 @@ def test_placing_a_unit_again_moves_it_rather_than_cloning_it():
         players = webapp.load_players(cid)
     assert len(players) == 1
     assert players[0].name == "Chrom" and players[0].pos == (8, 3)
+
+
+def test_map_glyphs_disambiguate_units_that_share_two_letters():
+    """Chrom and Cherche are both 'CH' under a flat name[:2]."""
+    labels = webapp.short_labels(["Chrom", "Cherche", "Sully", "Sumia"])
+    assert len(set(labels.values())) == 4
+    assert labels["Chrom"] == "CH"          # first one keeps the obvious glyph
+    assert labels["Cherche"] != "CH"
+    assert labels["Sully"] == "SU" and labels["Sumia"] != "SU"
+
+
+def test_a_lone_unit_keeps_its_natural_glyph():
+    assert webapp.short_labels(["Chrom"])["Chrom"] == "CH"
+
+
+def test_glyphs_are_unique_across_players_and_enemies_together():
+    cid = make_chapter()
+    paint(cid, 5, 5, "player:", **PLAYER)                       # Chrom
+    paint(cid, 5, 2, "enemy:", **{**ENEMY, "e_label": "Chieftain"})
+    with webapp.app.app_context():
+        _, _, _, rows = webapp.cell_data(cid)
+    glyphs = [c["glyph"] for r in rows for c in r if c["glyph"]]
+    assert len(glyphs) == 2 and len(set(glyphs)) == 2
 
 
 def test_a_different_unit_still_gets_its_own_slot():

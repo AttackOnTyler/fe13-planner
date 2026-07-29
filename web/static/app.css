@@ -159,6 +159,30 @@ nav.sections a[aria-current="page"] {
 }
 .placers button { width: auto; }
 .placers .spacer { flex: 1; }
+
+/* Bulk operations sit in their own row, deliberately separated from the
+   placers -- "Fill entire map" one button away from "Map object…" is a
+   destructive click waiting to happen. */
+.bulkrow {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--rule-solid);
+}
+.bulkrow .spacer { flex: 1; }
+.bulkrow button { width: auto; }
+button.caution {
+  background: #33241a; border-color: #6b4a2f; color: #e7b183;
+}
+button.caution:hover { background: #452f21; border-color: #c08b4f; }
+button[disabled] { opacity: .4; cursor: not-allowed; }
+button[disabled]:hover { background: #1d2634; border-color: #2f3b4f; }
+.count {
+  display: inline-block; min-width: 15px; padding: 0 4px; margin-left: 3px;
+  border-radius: 7px; background: #0e131c; color: var(--steel);
+  font-family: var(--mono); font-size: 10px;
+}
+.undo-what { color: var(--dim); font-size: 11px; font-family: var(--mono); }
+.undo-what strong { color: var(--paper); font-weight: 500; }
 .mapcol { min-width: 0; }
 .surveybar { max-width: 460px; margin-top: 14px; }
 

@@ -170,6 +170,74 @@ def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
             else fixed_skill_pool(con))
 
 
+# ---------------------------------------------------------------------- undo
+# The four tables the map editor can change. Order matters on restore only in
+# that they are independent -- none references another.
+SNAPSHOT_TABLES = ("map_tiles", "map_objects", "enemies", "chapter_players")
+
+# How many edits back you can go. Each entry is a full copy of the chapter's
+# map, so this trades disk for the ability to undo a fill you did ten clicks
+# ago. Twenty is generous for a 25x25 map and still small.
+UNDO_DEPTH = 20
+
+
+def _dump_table(con: sqlite3.Connection, table: str, cid: int) -> str:
+    rows = con.execute(f"SELECT * FROM {table} WHERE chapter_id = ?",
+                       (cid,)).fetchall()
+    return json.dumps([dict(r) for r in rows])
+
+
+def snapshot_map(con: sqlite3.Connection, cid: int, label: str = "edit") -> int:
+    """Record the chapter's map as it is now, before an edit changes it."""
+    con.execute(
+        "INSERT INTO map_snapshots (chapter_id, label, tiles, objects, "
+        "enemies, players) VALUES (?,?,?,?,?,?)",
+        (cid, label, *[_dump_table(con, t, cid) for t in SNAPSHOT_TABLES]))
+    # Trim the tail rather than letting the stack grow without bound.
+    con.execute(
+        "DELETE FROM map_snapshots WHERE chapter_id = ? AND id NOT IN ("
+        "SELECT id FROM map_snapshots WHERE chapter_id = ? "
+        "ORDER BY id DESC LIMIT ?)", (cid, cid, UNDO_DEPTH))
+    con.commit()
+    return con.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def undo_depth(con: sqlite3.Connection, cid: int) -> int:
+    return con.execute("SELECT COUNT(*) c FROM map_snapshots WHERE chapter_id = ?",
+                       (cid,)).fetchone()["c"]
+
+
+def next_undo_label(con: sqlite3.Connection, cid: int) -> Optional[str]:
+    """What the Undo button would actually undo, so it can say so."""
+    r = con.execute("SELECT label FROM map_snapshots WHERE chapter_id = ? "
+                    "ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+    return r["label"] if r else None
+
+
+def undo_map(con: sqlite3.Connection, cid: int) -> Optional[str]:
+    """Restore the newest snapshot and drop it. Returns its label, or None.
+
+    Deliberately not a redo stack: the restore itself is not snapshotted, so
+    undo walks strictly backwards. A redo would need a second stack and a rule
+    for what a fresh edit does to it, and nobody asked for that yet.
+    """
+    r = con.execute("SELECT * FROM map_snapshots WHERE chapter_id = ? "
+                    "ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+    if r is None:
+        return None
+    for table, column in zip(SNAPSHOT_TABLES,
+                             ("tiles", "objects", "enemies", "players")):
+        con.execute(f"DELETE FROM {table} WHERE chapter_id = ?", (cid,))
+        for row in json.loads(r[column]):
+            cols = ",".join(row.keys())
+            marks = ",".join("?" * len(row))
+            con.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})",
+                        tuple(row.values()))
+    con.execute("DELETE FROM map_snapshots WHERE id = ?", (r["id"],))
+    con.commit()
+    return r["label"]
+
+
 # ------------------------------------------------------------------- terrain
 # Mid-tone by design. The grid background is a near-black danger ramp, so a
 # dark terrain colour vanishes into it and a saturated one competes with the

@@ -1,0 +1,8 @@
+<button type="button" hx-post="/chapter/{{ cid }}/undo" hx-target="#grid"
+        {% if not undo_depth %}disabled{% endif %}
+        title="{% if undo_label %}Undoes: {{ undo_label }}{% else %}Nothing to undo{% endif %}">
+  ↶ Undo{% if undo_depth %} <span class="count">{{ undo_depth }}</span>{% endif %}
+</button>
+{% if undo_label %}
+<span class="undo-what">undoes <strong>{{ undo_label }}</strong></span>
+{% endif %}

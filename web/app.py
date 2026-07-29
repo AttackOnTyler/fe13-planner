@@ -151,6 +151,40 @@ def load_players(cid):
 
 
 # ------------------------------------------------------------------- render
+def short_labels(names):
+    """Two-character map glyphs that are unique among the units actually here.
+
+    A flat name[:2] collides -- Chrom and Cherche are both CH, as are Sully
+    and Sumia, Ricken and Ricken's... the game is full of them. So the second
+    character is only the second LETTER when that happens to be unique;
+    otherwise it steps to the first character that tells the pair apart:
+    Chrom -> CR, Cherche -> CE. Computed per map, so a chapter with only
+    Chrom on it still shows CH.
+    """
+    out = {}
+    for name in names:
+        clean = (name or "?").strip() or "?"
+        first, rest = clean[0].upper(), clean[1:]
+        candidate = (first + (rest[:1] or "")).upper()
+        if candidate in out.values():
+            # Walk `rest` for a character no existing glyph has taken.
+            for ch in rest[1:]:
+                trial = (first + ch).upper()
+                if trial not in out.values():
+                    candidate = trial
+                    break
+            else:
+                # Every letter taken; fall back to a numbered suffix rather
+                # than silently drawing two units with the same glyph.
+                for digit in "23456789":
+                    trial = first + digit
+                    if trial not in out.values():
+                        candidate = trial
+                        break
+        out[name] = candidate
+    return out
+
+
 def cell_data(cid):
     """Everything the grid template needs, per tile."""
     grid = load_grid(cid)
@@ -159,6 +193,9 @@ def cell_data(cid):
     danger = threat.danger_map(enemies, grid)
     epos = {e.pos: e for e in enemies}
     ppos = {p.pos: p for p in players}
+    # Glyphs are disambiguated across both sides at once: a Barbarian labelled
+    # "Ch" and Chrom on the same map would otherwise read identically.
+    glyphs = short_labels([p.name for p in players] + [e.label for e in enemies])
     rows = []
     for y in range(grid.height):
         row = []
@@ -171,15 +208,26 @@ def cell_data(cid):
                 "threat": len(danger.get(t, ())),
                 "object": obj, "enemy": epos.get(t), "player": ppos.get(t),
                 "impassable": terr.cost_for("foot") >= threat.IMPASSABLE,
+                "glyph": glyphs.get(ppos[t].name) if t in ppos else
+                         glyphs.get(epos[t].label) if t in epos else None,
             })
         rows.append(row)
     return grid, enemies, players, rows
 
 
-def grid_fragment(cid, tool=None, survival=None):
+def grid_fragment(cid, tool=None, survival=None, oob=True):
+    """The grid, plus an out-of-band refresh of the undo button.
+
+    The undo control belongs in the brush bar, not inside #grid -- but it has
+    to restate itself after every edit. htmx's hx-swap-oob does that without
+    moving it. `oob=False` for the first render, where the markup is already
+    in the page and a second copy would appear inside the map.
+    """
     grid, enemies, players, rows = cell_data(cid)
     return render_template("_grid.html", cid=cid, rows=rows, tool=tool,
-                           survival=survival or {},
+                           survival=survival or {}, oob=oob,
+                           undo_depth=db.undo_depth(con(), cid),
+                           undo_label=db.next_undo_label(con(), cid),
                            max_threat=max((c["threat"] for r in rows for c in r),
                                           default=0))
 
@@ -237,7 +285,9 @@ def editor(cid):
         weapon_types=db.WEAPON_TYPES, weapon_ranks=db.WEAPON_RANKS,
         effective_tags=db.EFFECTIVE_TAGS,
         players=load_players(cid), enemies=load_enemies(cid),
-        grid_html=grid_fragment(cid))
+        undo_depth=db.undo_depth(con(), cid),
+        undo_label=db.next_undo_label(con(), cid),
+        grid_html=grid_fragment(cid, oob=False))
 
 
 @app.route("/chapter/<int:cid>/terrain", methods=["POST"])
@@ -296,7 +346,8 @@ def remove_weapon(cid):
 def delete_chapter(cid):
     """Drop a chapter and everything painted on it. Not undoable."""
     c = con()
-    for table in ("map_tiles", "map_objects", "enemies", "chapter_players"):
+    for table in ("map_tiles", "map_objects", "enemies", "chapter_players",
+                  "map_snapshots"):
         c.execute(f"DELETE FROM {table} WHERE chapter_id = ?", (cid,))
     c.execute("DELETE FROM chapters WHERE id = ?", (cid,))
     c.commit()
@@ -321,6 +372,7 @@ def paint(cid):
     x, y = int(f["x"]), int(f["y"])
     tool = f.get("tool", "plain")
     kind, _, value = tool.partition(":")
+    db.snapshot_map(con(), cid, f"{kind or 'paint'} at {x},{y}")
 
     if kind == "terrain":
         con().execute("DELETE FROM map_tiles WHERE chapter_id=? AND x=? AND y=?",
@@ -409,6 +461,7 @@ def fill_map(cid):
         return grid_fragment(cid, tool=tool)
 
     c = con()
+    db.snapshot_map(c, cid, f"fill with {value}")
     c.execute("DELETE FROM map_tiles WHERE chapter_id = ?", (cid,))
     if value != "plain":
         # `plain` is the absence of a row, so filling with it is just the
@@ -425,6 +478,13 @@ def fill_map(cid):
              for y in range(ch["height"] or 10) for x in range(ch["width"] or 15)])
     c.commit()
     return grid_fragment(cid, tool=tool)
+
+
+@app.route("/chapter/<int:cid>/undo", methods=["POST"])
+def undo(cid):
+    """Step the map back one edit. Walks strictly backwards -- no redo."""
+    db.undo_map(con(), cid)
+    return grid_fragment(cid)
 
 
 @app.route("/chapter/<int:cid>/forecast", methods=["POST"])

@@ -123,6 +123,25 @@ CREATE TABLE IF NOT EXISTS terrain_types (
     pattern     TEXT NOT NULL DEFAULT 'solid'
 );
 
+-- Undo stack for the map editor. One row per mutating edit, holding the state
+-- as it was BEFORE that edit, so restoring the newest row undoes the last
+-- thing you did. Whole-map snapshots rather than inverse operations: a
+-- snapshot cannot be subtly wrong the way a hand-written inverse can, and at
+-- these map sizes the storage is not worth the bug surface. Trimmed to
+-- db.UNDO_DEPTH per chapter.
+CREATE TABLE IF NOT EXISTS map_snapshots (
+    id          INTEGER PRIMARY KEY,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    label       TEXT NOT NULL DEFAULT 'edit',
+    tiles       TEXT NOT NULL,
+    objects     TEXT NOT NULL,
+    enemies     TEXT NOT NULL,
+    players     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snapshots_chapter
+    ON map_snapshots(chapter_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS map_tiles (
     chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
     x           INTEGER NOT NULL, y INTEGER NOT NULL,

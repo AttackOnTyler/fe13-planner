@@ -10,13 +10,13 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 142 passed
+uv run pytest                        # 151 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
-uv run python tests/test_web.py      # 59/59  editor, palette, weapons, forecast, sections
+uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -101,7 +101,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 142 tests
+tests/             one file per layer, 151 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.

@@ -1,3 +1,9 @@
+{% if oob %}
+{# Restated after every edit so the count and the "undoes: …" label stay
+   truthful. Out-of-band because the control belongs in the brush bar, not
+   inside the map it acts on. #}
+<div id="undobar" hx-swap-oob="true">{% include "_undo.html" %}</div>
+{% endif %}
 <div class="map" role="grid" aria-label="chapter map">
   {% for row in rows %}
   <div class="map-row" role="row">
@@ -10,13 +16,13 @@
             hx-vals='{"x": {{ c.x }}, "y": {{ c.y }}}'
             hx-include="#tools"
             hx-target="#grid"
-            title="({{ c.x }},{{ c.y }}) {{ c.terrain }} · {{ c.threat }} threat{% if s is not none %} · {{ (s*100)|round|int }}% survival{% endif %}{% if c.object %} · {{ c.object.kind }}{% endif %}">
+            title="({{ c.x }},{{ c.y }}) {{ c.terrain }} · {{ c.threat }} threat{% if s is not none %} · {{ (s*100)|round|int }}% survival{% endif %}{% if c.object %} · {{ c.object.kind }}{% endif %}{% if c.player %} · {{ c.player.name }}{% elif c.enemy %} · {{ c.enemy.label }}{% endif %}">
       {% if s is not none %}
       <span class="surv {% if s < 0.5 %}low{% elif s < 0.95 %}mid{% endif %}"
             style="width: {{ (s*100)|round|int }}%"></span>
       {% endif %}
-      {% if c.player %}<span class="glyph player">{{ c.player.name[:2] }}</span>
-      {% elif c.enemy %}<span class="glyph enemy">{{ c.enemy.label[:2] }}</span>
+      {% if c.player %}<span class="glyph player">{{ c.glyph }}</span>
+      {% elif c.enemy %}<span class="glyph enemy">{{ c.glyph }}</span>
       {% elif c.object %}<span class="glyph object">{{ {'village':'V','chest':'C','door':'D','destructible':'X','seize':'S','escape':'E','shop':'$','armory':'A','boss_throne':'T'}.get(c.object.kind,'?') }}</span>
       {% elif c.threat %}<span class="glyph" style="color:#8a94a8">{{ c.threat }}</span>
       {% endif %}

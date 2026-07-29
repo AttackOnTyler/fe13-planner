@@ -47,9 +47,6 @@
       </div>
 
       <div class="placers">
-        <button type="button" hx-post="/chapter/{{ cid }}/fill"
-                hx-include="#tools" hx-target="#grid"
-                hx-confirm="Fill every tile with the selected terrain? This replaces all terrain on the map.">Fill map</button>
         <button type="button" class="primary" onclick="openDlg('dlg-object')">Map object…</button>
         <button type="button" class="primary" onclick="openDlg('dlg-enemy')">Enemy…</button>
         <button type="button" class="primary" onclick="openDlg('dlg-player')">Player unit…</button>
@@ -57,6 +54,20 @@
         <button type="button" onclick="openDlg('dlg-terrain')">Terrain types…</button>
         <button type="button" onclick="openDlg('dlg-weapon')">Weapons…</button>
         <button type="button" onclick="openDlg('dlg-chapter')">Chapter…</button>
+      </div>
+
+      <!-- Bulk and undo, kept in their own row well away from the placers.
+           Fill used to sit next to "Map object…", one button apart from a
+           click that repaints all 625 tiles. -->
+      <div class="bulkrow">
+        <span id="undobar">{% include "_undo.html" %}</span>
+        <span class="spacer"></span>
+        <button type="button" class="caution"
+                hx-post="/chapter/{{ cid }}/fill"
+                hx-include="#tools" hx-target="#grid"
+                hx-confirm="Fill EVERY tile on this map with the selected terrain? This replaces all terrain you have painted. Undo can step it back.">
+          Fill entire map…
+        </button>
       </div>
 
       <p class="note" id="armed">Brush: <strong id="armed-label">terrain:plain</strong> — click a tile to apply it.</p>
