@@ -1,9 +1,21 @@
 [project]
 name = "fe13-planner"
 version = "0.1.0"
-description = "Add your description here"
+description = "Enemy-phase plan verifier for Fire Emblem: Awakening on Lunatic+"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "flask>=3.1.3",
 ]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# tests/ imports `feaw` and `web.app` from the repo root, so the root has to be
+# on sys.path. Each test file also inserts it itself, which keeps the
+# `python tests/test_combat.py` runners working outside pytest.
+pythonpath = ["."]

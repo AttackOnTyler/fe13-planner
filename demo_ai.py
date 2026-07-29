@@ -1,4 +1,4 @@
-"""python3 demo_ai.py -- AI targeting vs the naive 'everyone in range' model."""
+"""uv run python demo_ai.py -- AI targeting vs the naive 'everyone in range' model."""
 from feaw import ai, threat
 from feaw.entities import Combatant, Config, Pair, Weapon
 from feaw.threat import DEFAULT_TERRAIN as T

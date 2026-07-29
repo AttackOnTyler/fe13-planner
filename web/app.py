@@ -1,6 +1,6 @@
 """Level editor and analysis workbench.
 
-    python3 web/app.py            # then open http://127.0.0.1:5000
+    uv run python web/app.py      # then open http://127.0.0.1:5000
 
 Everything on screen is a thin view over feaw/*. The server holds no analysis
 logic of its own; it loads a chapter out of SQLite, hands it to threat/ai/
@@ -39,8 +39,12 @@ LPLUS_SKILLS = ["Hawkeye", "Luna+", "Pavise+", "Aegis+", "Vantage+",
 # ------------------------------------------------------------------ plumbing
 def con():
     if "con" not in g:
-        # schema.sql is idempotent, so applying it on every open keeps an
-        # existing database in step with new columns.
+        # Every statement in schema.sql is CREATE TABLE IF NOT EXISTS, so
+        # re-applying it on open is safe -- it never touches existing rows.
+        # It does NOT migrate: a column added to schema.sql later will not
+        # appear in a database created before it, because IF NOT EXISTS skips
+        # the whole table. Adding a column means an explicit ALTER, or
+        # rebuilding the file. There is no schema versioning yet.
         g.con = db.init_db(DB_PATH, seed=not os.path.exists(DB_PATH))
     return g.con
 

@@ -1,0 +1,42 @@
+{% if empty %}
+<div class="empty">Place two or more player units and at least one enemy. Pairing is scored against the chapter's actual roster, so there is nothing to score until both sides are on the map.</div>
+{% else %}
+
+<h2>Deployment</h2>
+<p class="note">{{ summary }}</p>
+<table>
+  <tr><th>Field</th><th>Bonus</th><th class="num">surv</th><th class="num">kill</th><th class="num">score</th></tr>
+  {% for s in chosen %}
+  <tr>
+    <td>{{ s.label() }}{% if s.level != 'none' %} <span class="pill ok">{{ s.level }}</span>{% endif %}</td>
+    <td style="color:var(--dim)">
+      {%- for stat, v in s.bonuses.items() if v -%}
+      {{ '+' ~ v }} {{ stat }}{{ ' ' if not loop.last }}
+      {%- else -%}
+      —
+      {%- endfor -%}
+    </td>
+    <td class="num"><span class="pill {{ 'ok' if s.survival > 0.98 else ('warn' if s.survival > 0.85 else 'bad') }}">{{ (s.survival*100)|round(1) }}%</span></td>
+    <td class="num">{{ (s.kill_rate*100)|round|int }}%</td>
+    <td class="num">{{ s.score|round(3) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="note">Greedy fill, not optimal matching — the exact problem is a maximum-weight matching, but greedy lands within a hair at these roster sizes and you can read why each pair was taken. Units already committed cannot appear twice.</p>
+
+<h2>All pairings</h2>
+<table>
+  <tr><th>Lead / partner</th><th class="num">surv</th><th class="num">kill</th><th class="num">DS</th><th class="num">DG</th><th class="num">score</th></tr>
+  {% for s in scored %}
+  <tr>
+    <td>{{ s.label() }}</td>
+    <td class="num">{{ (s.survival*100)|round|int }}%</td>
+    <td class="num">{{ (s.kill_rate*100)|round|int }}%</td>
+    <td class="num" style="color:var(--dim)">{{ s.dual_strike }}%</td>
+    <td class="num" style="color:var(--dim)">{{ s.dual_guard }}%</td>
+    <td class="num">{{ s.score|round(3) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="note">Every pairing is <strong>ordered</strong>: the lead fights, the partner donates stats and Dual rates, so Frederick behind Chrom and Chrom behind Frederick are different units and both appear. <strong>surv</strong> is the mean chance of living through one engagement against the chapter's roster; <strong>kill</strong> is the mean chance of killing it; <strong>DS</strong>/<strong>DG</strong> are Dual Strike and Dual Guard rates. Weights are in <code>team.DEFAULT_WEIGHTS</code> and are meant to be argued with.</p>
+{% endif %}

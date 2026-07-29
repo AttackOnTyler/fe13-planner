@@ -1,34 +1,51 @@
 # Running it, and how to actually use it
 
-Verified from a clean copy on Python 3.12. If a command here fails, that's a
-bug — nothing in this file is aspirational.
+Verified from a clean copy on Python 3.13 via [uv](https://docs.astral.sh/uv/).
+If a command here fails, that's a bug — nothing in this file is aspirational.
 
 ## Install and start
 
 ```bash
 cd fe13-planner
-pip install flask                # the only dependency; everything else is stdlib
-python3 web/seed_demo.py         # optional: a demo chapter so you land on something
-python3 web/app.py               # http://127.0.0.1:5000
+uv sync --extra dev              # flask is the only runtime dep; pytest for tests
+uv run python web/seed_demo.py   # optional: a demo chapter so you land on something
+uv run python web/app.py         # http://127.0.0.1:5000
 ```
 
-`web/app.py` creates `fe13.db` next to itself on first run and applies the
-schema. To keep runs separate, point it somewhere else:
+No uv? `pip install flask` is genuinely the whole runtime install — everything
+else is stdlib — and every `uv run python X` below becomes `python3 X`.
+
+`web/app.py` creates `fe13.db` in the repository root on first run and applies
+the schema. To keep runs separate, point it somewhere else:
 
 ```bash
-FE13_DB=~/runs/lunatic-attempt-3.db python3 web/app.py
-PORT=8080 python3 web/app.py
+FE13_DB=~/runs/lunatic-attempt-3.db uv run python web/app.py
 ```
+
+```bash
+PORT=8080 uv run python web/app.py
+```
+
+`FE13_DB` is read at import time, so set it before launching, not after.
 
 htmx is vendored in `web/static/`, so the app works with no internet.
 
 Check the engine independently of the UI:
 
 ```bash
-for t in tests/test_*.py; do python3 "$t" | tail -1; done   # 100/100
-python3 demo.py        # combat + the Lunatic+ skill-draw sweep
-python3 demo_map.py    # danger overlay, safe-tile ranking, chokepoint maths
-python3 demo_ai.py     # AI targeting vs naive, switch sensitivity
+uv run pytest                    # 100 passed
+```
+
+```bash
+uv run python demo.py            # combat + the Lunatic+ skill-draw sweep
+```
+
+```bash
+uv run python demo_map.py        # danger overlay, safe-tile ranking, chokepoints
+```
+
+```bash
+uv run python demo_ai.py         # AI targeting vs naive, switch sensitivity
 ```
 
 ## What the screen is
@@ -44,7 +61,9 @@ The map is the point. Every cell shows two things at once:
   stood there*. Green is good, red is not.
 
 Glyphs: player initials, enemy labels, and `V`illage `C`hest `D`oor `S`eize
-`T`hrone `$`shop `A`rmory `X`breakable.
+`E`scape `T`hrone `$`shop `A`rmory `X`breakable. Terrain that isn't plain
+carries a coloured dot in its bottom-right corner; impassable tiles are hatched
+(walls grey, water blue).
 
 ## Workflow A — build a chapter (once per map)
 

@@ -1,4 +1,4 @@
-"""python3 demo.py -- builds the DB and runs Lunatic+ style scenarios."""
+"""uv run python demo.py -- builds the DB and runs Lunatic+ style scenarios."""
 import itertools
 import os
 import random
@@ -6,7 +6,10 @@ import random
 from feaw import analysis, db, exp
 from feaw.entities import Combatant, Pair
 
-DB = "fe13.db"
+# A scratch database, deliberately NOT the workbench's `fe13.db`. This script
+# rebuilds from empty every run, and pointing that at the live file destroys a
+# chapter you spent fifteen minutes entering. Override with FE13_DEMO_DB.
+DB = os.environ.get("FE13_DEMO_DB", "demo-scratch.db")
 if os.path.exists(DB):
     os.remove(DB)
 con = db.init_db(DB)

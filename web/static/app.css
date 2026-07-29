@@ -132,8 +132,23 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
   background: repeating-linear-gradient(
     45deg, #0e131b, #0e131b 3px, #182031 3px, #182031 6px);
 }
+/* Water is impassable to foot, horse and armour just as a wall is, but it is
+   not the same tile and reading a map where the two look identical is how you
+   mis-plan a chokepoint. Tint it. */
+.cell.water.impassable {
+  background: repeating-linear-gradient(
+    45deg, #0d1622, #0d1622 3px, #16283c 3px, #16283c 6px);
+}
+
+/* Terrain marker: a dot in the bottom-right corner. Every terrain that is
+   not plain gets one, so painting a tile always produces visible feedback --
+   otherwise road, thicket and pillar are silently indistinguishable from the
+   default and you cannot tell whether the brush landed. */
+.cell.road::after,
 .cell.forest::after,
+.cell.thicket::after,
 .cell.fort::after,
+.cell.pillar::after,
 .cell.mountain::after {
   content: "";
   position: absolute;
@@ -142,8 +157,12 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
   border-radius: 50%;
   background: #6f7d92;
 }
-.cell.fort::after { background: var(--steel); }
+.cell.forest::after   { background: #5f8a63; }
+.cell.thicket::after  { background: #4d7a55; box-shadow: 0 0 0 1px #0b0e14; }
+.cell.fort::after     { background: var(--steel); }
 .cell.mountain::after { background: #8a7a5e; }
+.cell.pillar::after   { background: #9aa4b6; border-radius: 1px; }
+.cell.road::after     { background: #4a5364; width: 4px; height: 4px; }
 
 /* Survival inset: a unit's odds on this tile, read as a rising bar. */
 .surv {

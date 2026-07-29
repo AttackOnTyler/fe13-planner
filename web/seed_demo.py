@@ -1,4 +1,4 @@
-"""python3 web/seed_demo.py -- fills fe13.db with a demo chapter to open.
+"""uv run python web/seed_demo.py -- fills fe13.db with a demo chapter to open.
 
 Not real Chapter 2 data. A sketch, so the editor opens onto something you can
 click rather than an empty grid.
@@ -80,4 +80,4 @@ for name, cls, x, y, hp, st, sk, sp, lk, df, rs, wep in [
 
 con.commit()
 print(f"seeded chapter {cid} (DEMO / River Crossing) into {DB}")
-print("run:  python3 web/app.py   then open http://127.0.0.1:5000")
+print("run:  uv run python web/app.py   then open http://127.0.0.1:5000")

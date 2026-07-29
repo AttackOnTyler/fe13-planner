@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Environments
+.venv/
+venv/
+
+# The planner's own database. It is run state, not source — schema.sql and
+# seed.sql rebuild it from scratch on first launch.
+*.db
+fe13.db

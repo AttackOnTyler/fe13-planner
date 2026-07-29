@@ -1,4 +1,4 @@
-"""python3 demo_map.py -- danger zones and safe-tile ranking on a small map."""
+"""uv run python demo_map.py -- danger zones and safe-tile ranking on a small map."""
 from feaw import pairup, threat
 from feaw.entities import Combatant, Config, Pair, Weapon
 from feaw.threat import DEFAULT_TERRAIN as T

@@ -9,19 +9,25 @@ A plan *verifier*, not a solver. You propose a formation; it tells you the
 probability it survives and what the bad tail looks like.
 
 ```
-python3 tests/test_combat.py     # 29/29  combat, procs, dual system, EXP
-python3 tests/test_threat.py     # 19/19  movement, threat ranges, Pair Up
-python3 demo.py                  # combat scenarios + L+ skill draw sweep
-python3 tests/test_ai.py         # 16/16  AI targeting, map objects
-python3 demo_map.py              # danger overlay + safe-tile ranking
-python3 tests/test_planning.py   # 19/19  position hashing, breakpoints, team
-python3 tests/test_web.py        # 17/17  editor end-to-end
-python3 demo_ai.py               # AI targeting vs naive, switch sensitivity
+uv sync --extra dev
+uv run pytest                        # 100 passed
 
-pip install flask
-python3 web/seed_demo.py         # a demo chapter so the editor opens on something
-python3 web/app.py               # http://127.0.0.1:5000
+uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
+uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
+uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
+uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
+uv run python tests/test_web.py      # 17/17  editor end-to-end
+
+uv run python demo.py                # combat scenarios + L+ skill draw sweep
+uv run python demo_map.py            # danger overlay + safe-tile ranking
+uv run python demo_ai.py             # AI targeting vs naive, switch sensitivity
+
+uv run python web/seed_demo.py       # a demo chapter so the editor opens on something
+uv run python web/app.py             # http://127.0.0.1:5000
 ```
+
+Each test file also has a `__main__` runner that prints PASS/FAIL per test, so
+the suite is readable without pytest — that is why both forms are listed.
 
 ## Corrections made in v1
 
@@ -68,12 +74,13 @@ this from logged play.
 `threat.DEFAULT_TERRAIN` is a sketching convenience, not a claim about the
 game's terrain tables — override it with real per-chapter `map_tiles` rows.
 
-Not yet implemented: Miracle; enemy AI target selection (see Next).
+Not yet implemented: Miracle; staff and heal actions during the enemy phase;
+reinforcement spawn timing and trigger groups; any search over player phases.
 
 ## Architecture
 
 ```
-sql/schema.sql     SQLite: reference data | run state | append-only turn log
+sql/schema.sql     SQLite: reference data | run state | map data | position store
 sql/seed.sql       config constants w/ provenance, skills, weapons, renown
 feaw/rng.py        2RN true-hit math (exact + sampler)
 feaw/entities.py   Weapon / Combatant / Pair / Config + published lookup tables
@@ -86,12 +93,19 @@ feaw/ai.py         enemy target selection, phase planning, policy calibration
 feaw/position.py   canonical position serialisation, hashing, outcome store
 feaw/targets.py    stat breakpoints and exact binomial odds of reaching them
 feaw/team.py       pairing evaluation and deployment selection
-web/app.py         Flask + htmx level editor and analysis workbench
 feaw/db.py         loaders, L+ skill reroll
+web/app.py         Flask + htmx level editor and analysis workbench
+web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
+                   _history)
+web/static/        app.css, vendored htmx.min.js
+web/seed_demo.py   writes a sketch chapter so the editor opens on something
+tests/             one file per layer, 100 tests
 ```
 
-`combat.py` never imports `db.py`. The resolver is pure and testable; the
-database is a detail. The htmx layer will call `analysis.*` and nothing else.
+`combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
+The resolver is pure and testable; the database is a detail; the web layer
+loads a chapter and hands it to the library. If a number looks wrong it is
+wrong in `feaw/`, and there is a test file for it.
 
 ## The map layer (v2)
 
@@ -177,9 +191,21 @@ That is data entry, and it is the largest remaining task by hours. It is also
 the part that most benefits from being crowdsourced or scraped rather than
 typed by either of us.
 
+**The `classes` table is empty too**, and that is deliberate rather than
+overlooked. `sql/schema.sql` defines it (Mov, crit bonus, mounted/flying/
+armored/dragon/beast tags, class bases and growths) but `sql/seed.sql` does not
+populate it, because I have Serenes' Pair Up table and not its class-base
+table, and inventing Mov values is exactly the mistake v0 made. The one
+consequence: `db.combatant_from_run_unit` joins `classes` and therefore cannot
+return a unit yet — it is the loader for the `runs`/`run_units` save-file
+layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
+does not touch `classes` and works. The Pair Up class modifiers that combat
+actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
+them, not in SQLite.
+
 ## The workbench (v4)
 
-`python3 web/app.py` opens a three-column editor: brushes on the left, the map
+`uv run python web/app.py` opens a three-column editor: brushes on the left, the map
 in the middle, analysis on the right. Everything is htmx — clicking a tile
 POSTs and swaps back the redrawn grid, so there is no client-side state to
 drift out of sync with the database.
@@ -234,8 +260,18 @@ sizes and stays explainable.
 
 ## Next
 
-1. Chapter data entry — starting with Prologue through Chapter 5, which is
-   enough to validate the whole stack against a real Lunatic+ run.
-2. htmx frontend: grid canvas, click to place, HTML fragments from
-   `analysis.*`, `threat.*` and `ai.*`.
-3. Route/shop/renown planning, then heuristic search over player phases.
+1. **Chapter data entry** — Prologue through Chapter 5 in the editor, which is
+   enough to validate the whole stack against a real Lunatic+ run. This is the
+   single largest gap: zero chapters from the actual game are entered.
+2. **Verify the terrain tables** and replace `threat.DEFAULT_TERRAIN` with
+   sourced Def, Avo, heal and per-class move costs.
+3. **Calibrate the AI** by logging real enemy phases and running
+   `ai.rank_policies`. Settle `kill_check_ignores_luna_plus` first — if the AI
+   genuinely does not scout with Luna+ it underestimates its own damage, and
+   that is exploitable.
+4. **Enemy-phase completeness**: healers, reinforcement spawn turns, trigger
+   groups.
+5. **Chapter-to-chapter routing**: gold, shop unlock order, renown thresholds,
+   EXP allocation across the run — including deliberate unit death as a route.
+6. **Player-phase search**, last, and only as a suggestion layer over the
+   verifier.

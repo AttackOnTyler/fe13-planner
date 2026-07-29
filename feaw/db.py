@@ -83,6 +83,14 @@ def combatant_from_run_unit(con: sqlite3.Connection, run_id: int,
         "FROM run_units u JOIN classes c ON c.id = u.class_id "
         "WHERE u.run_id = ? AND u.name = ?", (run_id, name)).fetchone()
     if r is None:
+        # The JOIN also fails when `classes` is empty, which it currently is --
+        # seed.sql has no class rows because the class base/growth tables are
+        # not sourced yet. Say so rather than blaming the unit name.
+        if not con.execute("SELECT 1 FROM classes LIMIT 1").fetchone():
+            raise KeyError(
+                "the `classes` table is empty, so no run unit can be loaded; "
+                "see README > Map data. The editor path (chapter_players / "
+                "enemies) does not need it.")
         raise KeyError(f"{name!r} not in run {run_id}")
     tags = {t for t, k in (("mounted", "is_mounted"), ("flying", "is_flying"),
                            ("armored", "is_armored"), ("dragon", "is_dragon"),
