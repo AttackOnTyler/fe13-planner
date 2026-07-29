@@ -52,6 +52,7 @@
         <button type="button" class="primary" onclick="openDlg('dlg-player')">Player unit…</button>
         <span class="spacer"></span>
         <button type="button" onclick="openDlg('dlg-roster')">Roster…</button>
+        <button type="button" onclick="openDlg('dlg-items')">Items &amp; convoy…</button>
         <button type="button" onclick="openDlg('dlg-terrain')">Terrain types…</button>
         <button type="button" onclick="openDlg('dlg-weapon')">Weapons…</button>
         <button type="button" onclick="openDlg('dlg-chapter')">Chapter…</button>
@@ -222,6 +223,47 @@
         <form method="post" action="/chapter/{{ cid }}/terrain/delete" class="inline-del">
           <input type="hidden" name="name" value="{{ name }}">
           <button title="tiles already painted keep the numbers they were painted with">remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</dialog>
+
+<dialog id="dlg-items">
+  <h2>Items &amp; convoy</h2>
+  <div id="packs" hx-get="{{ url_for('packs', cid=cid) }}" hx-trigger="load">
+    <p class="note">Loading…</p>
+  </div>
+  <h2>Item catalog</h2>
+  <p class="note">Every weapon is mirrored in automatically, so adding a Rapier in the weapon editor makes it carriable without retyping it. Add the things that are not weapons here — vulneraries, staves, keys, seals, stat boosters.</p>
+  <form method="post" action="{{ url_for('add_item', cid=cid) }}">
+    <div class="row">
+      <div style="flex:2"><label>Name</label><input name="i_name" placeholder="Vulnerary" required></div>
+      <div><label>Kind</label>
+        <select name="i_kind">
+          {% for k in item_kinds %}<option {% if k == 'consumable' %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select></div>
+      <div><label>Uses</label><input name="i_uses" type="number" placeholder="∞"></div>
+      <div><label>Heals</label><input name="i_heal" type="number" value="0"></div>
+    </div>
+    <div class="dlg-actions"><button class="primary">Add / update</button>
+      <button type="button" onclick="closeDlg(this)">Close</button></div>
+  </form>
+  <table>
+    <tr><th>Item</th><th>Kind</th><th class="num">Uses</th><th class="num">Heals</th><th></th></tr>
+    {% for i in items %}
+    <tr>
+      <td>{{ i['name'] }}{% if not i['builtin'] %} <span class="pill ok">yours</span>{% endif %}</td>
+      <td style="color:var(--dim)">{{ i['kind'] }}</td>
+      <td class="num">{{ i['uses'] if i['uses'] is not none else '∞' }}</td>
+      <td class="num">{{ i['heal'] or '' }}</td>
+      <td class="num">
+        {% if not i['builtin'] %}
+        <form method="post" action="{{ url_for('remove_item', cid=cid) }}" class="inline-del">
+          <input type="hidden" name="name" value="{{ i['name'] }}">
+          <button>remove</button>
         </form>
         {% endif %}
       </td>

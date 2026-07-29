@@ -34,6 +34,9 @@ MIGRATIONS = [
     ("weapons", "builtin", "INTEGER NOT NULL DEFAULT 0"),
     ("runs", "active", "INTEGER NOT NULL DEFAULT 0"),
     ("battles", "run_id", "INTEGER"),
+    ("battle_units", "partner", "TEXT NOT NULL DEFAULT ''"),
+    ("battle_units", "support_lv", "TEXT NOT NULL DEFAULT 'none'"),
+    ("battle_units", "riding", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -65,10 +68,36 @@ def init_db(path: str = "fe13.db", seed: bool = True) -> sqlite3.Connection:
     # Unconditional, not gated on `seed`: an existing database predates the
     # terrain palette and the roster, and would otherwise open with no brushes
     # and an empty character list despite having the data to fill both.
+    ensure_config_defaults(con)
     ensure_builtin_terrain(con)
+    ensure_weapon_items(con)
     backfill_roster(con)
     con.commit()
     return con
+
+
+def ensure_config_defaults(con: sqlite3.Connection) -> List[str]:
+    """Add config keys introduced after this database was created.
+
+    `Config` already falls back to DEFAULT_CONFIG, so nothing breaks without
+    this -- but a key that exists only in Python is invisible to
+    `provisional_constants()`, which is the report you are supposed to read
+    before trusting a number. Missing rows would quietly under-report the
+    modelling choices in play.
+    """
+    from .entities import DEFAULT_CONFIG
+    have = {r["key"] for r in con.execute("SELECT key FROM config")}
+    added = []
+    for key, value in DEFAULT_CONFIG.items():
+        if key in have:
+            continue
+        con.execute(
+            "INSERT INTO config (key, value, provenance, notes) VALUES (?,?,?,?)",
+            (key, float(value),
+             "provisional" if key.startswith("assume.") else "confirmed",
+             "added by ensure_config_defaults"))
+        added.append(key)
+    return added
 
 
 def load_config(con: sqlite3.Connection) -> Config:
@@ -174,6 +203,179 @@ def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
     """The skills the editor should offer for an enemy under this ruleset."""
     return (lunatic_plus_pool(con) if ruleset.lunatic_plus
             else fixed_skill_pool(con))
+
+
+# --------------------------------------------------------------- items
+CONVOY = ""            # the convoy is an inventory with no owner
+ITEM_KINDS = ("weapon", "consumable", "staff", "key", "seal", "booster", "other")
+
+
+def ensure_weapon_items(con: sqlite3.Connection) -> None:
+    """Mirror every weapon into the item catalog so it can be carried.
+
+    A weapon is an item that happens to have combat statistics. Keeping the
+    mirror automatic means adding a Rapier in the weapon editor makes it
+    carriable without a second bit of data entry.
+    """
+    con.execute(
+        "INSERT OR IGNORE INTO items (name, kind, uses, price, builtin) "
+        "SELECT name, 'weapon', uses, price, builtin FROM weapons")
+
+
+def list_items(con: sqlite3.Connection, kind: Optional[str] = None
+               ) -> List[sqlite3.Row]:
+    if kind:
+        return con.execute("SELECT * FROM items WHERE kind = ? ORDER BY name",
+                           (kind,)).fetchall()
+    return con.execute("SELECT * FROM items ORDER BY kind, name").fetchall()
+
+
+def add_item(con: sqlite3.Connection, name: str, *, kind: str = "other",
+             uses: Optional[int] = None, heal: int = 0,
+             price: Optional[int] = None, notes: str = "") -> str:
+    name = " ".join(name.split()).strip()
+    if not name:
+        raise ValueError("an item needs a name")
+    if kind not in ITEM_KINDS:
+        raise ValueError(f"unknown item kind {kind!r}")
+    row = con.execute("SELECT builtin FROM items WHERE name = ?",
+                      (name,)).fetchone()
+    if row is not None and row["builtin"]:
+        raise ValueError(f"{name!r} is a builtin item")
+    con.execute(
+        "INSERT INTO items (name, kind, uses, heal, price, notes, builtin) "
+        "VALUES (?,?,?,?,?,?,0) ON CONFLICT(name) DO UPDATE SET "
+        "kind=excluded.kind, uses=excluded.uses, heal=excluded.heal, "
+        "price=excluded.price, notes=excluded.notes",
+        (name, kind, uses, heal, price, notes))
+    con.commit()
+    return name
+
+
+def delete_item(con: sqlite3.Connection, name: str) -> bool:
+    cur = con.execute("DELETE FROM items WHERE name = ? AND builtin = 0",
+                      (name,))
+    con.commit()
+    return cur.rowcount > 0
+
+
+# ----------------------------------------------------------------- inventory
+def inventory(con: sqlite3.Connection, owner: str,
+              run_id: Optional[int] = None) -> List[sqlite3.Row]:
+    """One unit's items, or the convoy's when `owner` is CONVOY."""
+    if run_id is None:
+        run_id = active_run(con)["id"]
+    return con.execute(
+        "SELECT i.*, t.kind, t.heal FROM inventories i "
+        "LEFT JOIN items t ON t.name = i.item_name "
+        "WHERE i.run_id = ? AND i.owner = ? ORDER BY i.slot, i.id",
+        (run_id, owner)).fetchall()
+
+
+def inventory_slots(con: sqlite3.Connection) -> int:
+    return int(load_config(con).f("assume.inventory_slots"))
+
+
+def give_item(con: sqlite3.Connection, owner: str, item_name: str,
+              run_id: Optional[int] = None,
+              uses_left: Optional[int] = None) -> Optional[int]:
+    """Put an item in someone's pack. Returns None if the pack is full.
+
+    The convoy is deliberately unbounded -- it is the overflow that makes a
+    five-slot pack workable, and capping it would just move the annoyance.
+    """
+    if run_id is None:
+        run_id = active_run(con)["id"]
+    if owner != CONVOY:
+        held = len(inventory(con, owner, run_id))
+        if held >= inventory_slots(con):
+            return None
+    if uses_left is None:
+        r = con.execute("SELECT uses FROM items WHERE name = ?",
+                        (item_name,)).fetchone()
+        uses_left = r["uses"] if r else None
+    slot = con.execute(
+        "SELECT COALESCE(MAX(slot), -1) + 1 s FROM inventories "
+        "WHERE run_id = ? AND owner = ?", (run_id, owner)).fetchone()["s"]
+    cur = con.execute(
+        "INSERT INTO inventories (run_id, owner, item_name, uses_left, slot) "
+        "VALUES (?,?,?,?,?)", (run_id, owner, item_name, uses_left, slot))
+    con.commit()
+    return cur.lastrowid
+
+
+def move_item(con: sqlite3.Connection, inv_id: int, to_owner: str) -> bool:
+    """Trade: hand one item to another unit, or to/from the convoy.
+
+    Trading to a full pack fails rather than silently dropping the item --
+    losing a Killing Edge to a rounding-off-the-edge bug is exactly the kind
+    of thing that would go unnoticed for ten chapters.
+    """
+    row = con.execute("SELECT * FROM inventories WHERE id = ?",
+                      (inv_id,)).fetchone()
+    if row is None:
+        return False
+    if to_owner != CONVOY:
+        if len(inventory(con, to_owner, row["run_id"])) >= inventory_slots(con):
+            return False
+    slot = con.execute(
+        "SELECT COALESCE(MAX(slot), -1) + 1 s FROM inventories "
+        "WHERE run_id = ? AND owner = ?",
+        (row["run_id"], to_owner)).fetchone()["s"]
+    con.execute("UPDATE inventories SET owner = ?, slot = ?, equipped = 0 "
+                "WHERE id = ?", (to_owner, slot, inv_id))
+    con.commit()
+    return True
+
+
+def equip_item(con: sqlite3.Connection, inv_id: int) -> bool:
+    """Equip a weapon. Only one per unit, and only weapons."""
+    row = con.execute(
+        "SELECT i.*, t.kind FROM inventories i "
+        "LEFT JOIN items t ON t.name = i.item_name WHERE i.id = ?",
+        (inv_id,)).fetchone()
+    if row is None or row["kind"] != "weapon" or row["owner"] == CONVOY:
+        return False
+    con.execute("UPDATE inventories SET equipped = 0 "
+                "WHERE run_id = ? AND owner = ?",
+                (row["run_id"], row["owner"]))
+    con.execute("UPDATE inventories SET equipped = 1 WHERE id = ?", (inv_id,))
+    con.commit()
+    return True
+
+
+def equipped_weapon(con: sqlite3.Connection, owner: str,
+                    run_id: Optional[int] = None) -> Optional[str]:
+    if run_id is None:
+        run_id = active_run(con)["id"]
+    r = con.execute(
+        "SELECT item_name FROM inventories WHERE run_id = ? AND owner = ? "
+        "AND equipped = 1 LIMIT 1", (run_id, owner)).fetchone()
+    return r["item_name"] if r else None
+
+
+def consume_use(con: sqlite3.Connection, inv_id: int) -> bool:
+    """Spend one use; drop the item when it runs out. True if it was spent."""
+    row = con.execute("SELECT * FROM inventories WHERE id = ?",
+                      (inv_id,)).fetchone()
+    if row is None:
+        return False
+    if row["uses_left"] is None:
+        return True                       # unlimited
+    left = row["uses_left"] - 1
+    if left <= 0:
+        con.execute("DELETE FROM inventories WHERE id = ?", (inv_id,))
+    else:
+        con.execute("UPDATE inventories SET uses_left = ? WHERE id = ?",
+                    (left, inv_id))
+    con.commit()
+    return True
+
+
+def drop_item(con: sqlite3.Connection, inv_id: int) -> bool:
+    cur = con.execute("DELETE FROM inventories WHERE id = ?", (inv_id,))
+    con.commit()
+    return cur.rowcount > 0
 
 
 # -------------------------------------------------------------------- battle

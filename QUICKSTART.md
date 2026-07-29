@@ -26,14 +26,15 @@ FE13_DB=~/runs/lunatic-attempt-3.db uv run python web/app.py
 PORT=8080 uv run python web/app.py
 ```
 
-`FE13_DB` is read at import time, so set it before launching, not after.
+`FE13_DB` is read per request, so pointing it somewhere else and
+restarting is all it takes to keep two runs apart.
 
 htmx is vendored in `web/static/`, so the app works with no internet.
 
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 191 passed
+uv run pytest                    # 214 passed
 ```
 
 ```bash

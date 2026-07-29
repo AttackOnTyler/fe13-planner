@@ -10,7 +10,7 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 191 passed
+uv run pytest                        # 214 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
@@ -18,7 +18,8 @@ uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
 uv run python tests/test_play.py     # 18/18  moving, attacking, enemy phase, battle
-uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill, pair-up
+uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill
+uv run python tests/test_items.py    # 23/23  items, packs, convoy, trading, pair/separate
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -104,7 +105,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 191 tests
+tests/             one file per layer, 214 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -216,6 +217,53 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## Items, the convoy and trading (v8)
+
+`weapons` holds combat statistics; `items` is the catalog of what can be
+**carried**, and every weapon is mirrored into it automatically -- so adding a
+Rapier in the weapon editor makes it carriable without retyping it. Non-weapon
+items (vulneraries, staves, keys, seals, boosters) are entered in the same
+place.
+
+**The convoy is not a special case.** It is an inventory row with an empty
+owner, which means trading to a unit and trading to the convoy are the same
+operation with a different destination. Packs hold `assume.inventory_slots`
+items; the convoy is unbounded, because it is the overflow that makes a small
+pack workable and capping it would just move the annoyance.
+
+An **equipped** item overrides the map editor's weapon field. The editor sets
+what a unit deploys with; the pack is what they are actually carrying this
+run, and that is the more specific fact.
+
+Trading into a full pack **fails** rather than silently dropping the item.
+Losing a Killing Edge to a quiet failure is the kind of thing that goes
+unnoticed for ten chapters.
+
+**Pair Up and Separate are real actions now**, not just a deployment setting.
+Pairing takes one body off the board (`battle_units.riding`, which is
+deliberately distinct from `alive` -- a carried unit is fine, just not
+standing anywhere). Separating puts the partner on a free adjacent tile and
+strips the Pair Up bonus by *recomputing* the lead from its base stats rather
+than subtracting, so it cannot drift. The pairing is battle state, stored on
+the battle rather than the chapter, because it changes mid-fight.
+
+Two rules here are **provisional**: `assume.inventory_slots` and
+`assume.convoy_access_anywhere`. Both are our reading of Awakening rather than
+a citation, and both are switches rather than hard-coded numbers.
+
+### Two footguns fixed while building this
+
+`web/app.py` read `FE13_DB` once at import, so the first thing to import it
+froze the path for the whole process. Harmless for the server, quietly wrong
+for anything running several databases in one interpreter -- every test module
+believed it had its own and they all shared one. It is resolved per call now.
+
+`seed.sql` only runs for a brand-new database, which made it the wrong place
+for a config value to live *exclusively*: an older database hit a KeyError on
+`assume.inventory_slots`. Defaults now live in `entities.DEFAULT_CONFIG` too,
+and `ensure_config_defaults` backfills the table on open so
+`provisional_constants()` keeps reporting every modelling choice in play.
 
 ## One data model (v7)
 

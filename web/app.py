@@ -25,8 +25,22 @@ from feaw.entities import (DIFFICULTIES, MODES, Combatant, Config,  # noqa: E402
                            Pair, Ruleset, Weapon)
 from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
 
-DB_PATH = os.environ.get("FE13_DB", os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fe13.db"))
+DEFAULT_DB = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fe13.db")
+
+
+def db_path() -> str:
+    """Where the database lives, resolved per call rather than at import.
+
+    This used to be a module constant read once, which meant the first thing
+    to import web.app froze the path for the whole process -- fine for the
+    server, quietly wrong for anything running several databases in one
+    interpreter (every test module thought it had its own; they shared one).
+    """
+    return os.environ.get("FE13_DB", DEFAULT_DB)
+
+
+DB_PATH = db_path()          # convenience for the __main__ banner
 
 app = Flask(__name__)
 
@@ -45,7 +59,8 @@ def con():
         # appear in a database created before it, because IF NOT EXISTS skips
         # the whole table. Adding a column means an explicit ALTER, or
         # rebuilding the file. There is no schema versioning yet.
-        g.con = db.init_db(DB_PATH, seed=not os.path.exists(DB_PATH))
+        path = db_path()
+        g.con = db.init_db(path, seed=not os.path.exists(path))
     return g.con
 
 
@@ -154,6 +169,10 @@ def load_players(cid):
     rows = list(con().execute(
         "SELECT * FROM chapter_players WHERE chapter_id = ? ORDER BY id", (cid,)))
     by_name = {r["name"]: r for r in rows}
+    # An equipped inventory item wins over the map editor's weapon field. The
+    # editor sets what they deploy with; the inventory is what they are
+    # actually holding this run, and that is the more specific fact.
+    equipped = {r["name"]: db.equipped_weapon(con(), r["name"]) for r in rows}
     riding = {r["partner"] for r in rows
               if r["partner"] and r["partner"] in by_name}
     out = []
@@ -161,9 +180,13 @@ def load_players(cid):
         if r["name"] in riding:
             continue                       # carried by someone else
         lead = _combatant(r)
+        if equipped.get(r["name"]):
+            lead.weapon = weapon_named(equipped[r["name"]])
         partner_row = by_name.get(r["partner"] or "")
         if partner_row is not None and partner_row["name"] != r["name"]:
             support = _combatant(partner_row)
+            if equipped.get(partner_row["name"]):
+                support.weapon = weapon_named(equipped[partner_row["name"]])
             level = r["support_level"] or "none"
             pair = Pair(pairup.apply_pair_up(lead, support, level),
                         support=support, level=level)
@@ -323,6 +346,79 @@ def remove_character(cid):
     return redirect(url_for("editor", cid=cid))
 
 
+# -------------------------------------------------------- items and convoy
+@app.route("/chapter/<int:cid>/item", methods=["POST"])
+def add_item(cid):
+    f = request.form
+    try:
+        db.add_item(con(), f.get("i_name", ""), kind=f.get("i_kind", "other"),
+                    uses=int(f["i_uses"]) if f.get("i_uses") else None,
+                    heal=int(f.get("i_heal") or 0),
+                    price=int(f["i_price"]) if f.get("i_price") else None,
+                    notes=f.get("i_notes", ""))
+    except ValueError:
+        pass
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/item/delete", methods=["POST"])
+def remove_item(cid):
+    db.delete_item(con(), request.form.get("name", ""))
+    return redirect(url_for("editor", cid=cid))
+
+
+def packs_fragment(cid, message=""):
+    """Everyone's inventory plus the convoy, as one swappable panel."""
+    owners = [p.name for p in load_players(cid)]
+    # A rider still has a pack -- being carried does not empty your bag.
+    owners += [r["name"] for r in con().execute(
+        "SELECT name FROM chapter_players WHERE chapter_id = ?", (cid,))
+        if r["name"] not in owners]
+    return render_template(
+        "_packs.html", cid=cid, message=message,
+        slots=db.inventory_slots(con()),
+        packs=[(o, db.inventory(con(), o)) for o in owners],
+        convoy=db.inventory(con(), db.CONVOY),
+        items=db.list_items(con()), owners=owners)
+
+
+@app.route("/chapter/<int:cid>/packs", methods=["GET", "POST"])
+def packs(cid):
+    return packs_fragment(cid)
+
+
+@app.route("/chapter/<int:cid>/packs/give", methods=["POST"])
+def packs_give(cid):
+    """Pull an item into a pack from the catalog -- shopping, or a chest."""
+    owner = request.form.get("owner", "")
+    item = request.form.get("item", "")
+    if db.give_item(con(), owner, item) is None:
+        return packs_fragment(cid, f"{owner}'s pack is full "
+                                   f"({db.inventory_slots(con())} slots).")
+    return packs_fragment(cid, f"{item} → {owner or 'convoy'}")
+
+
+@app.route("/chapter/<int:cid>/packs/move", methods=["POST"])
+def packs_move(cid):
+    """Trade, in both directions, including to and from the convoy."""
+    to = request.form.get("to", "")
+    if not db.move_item(con(), int(request.form["inv_id"]), to):
+        return packs_fragment(cid, f"{to}'s pack is full — nothing moved.")
+    return packs_fragment(cid, f"traded to {to or 'the convoy'}")
+
+
+@app.route("/chapter/<int:cid>/packs/equip", methods=["POST"])
+def packs_equip(cid):
+    db.equip_item(con(), int(request.form["inv_id"]))
+    return packs_fragment(cid, "equipped")
+
+
+@app.route("/chapter/<int:cid>/packs/drop", methods=["POST"])
+def packs_drop(cid):
+    db.drop_item(con(), int(request.form["inv_id"]))
+    return packs_fragment(cid, "discarded")
+
+
 @app.route("/chapter/<int:cid>/prefill", methods=["POST"])
 def prefill(cid):
     """Stat fields for a character at a level, averaged from your own runs.
@@ -368,6 +464,7 @@ def editor(cid):
         enemy_skills=db.enemy_skill_pool(con(), rules),
         unit_skills=db.fixed_skill_pool(con()),
         characters=db.list_characters(con()),
+        items=db.list_items(con()), item_kinds=db.ITEM_KINDS,
         snapshot_counts={r["character"]: r["n"] for r in con().execute(
             "SELECT character, COUNT(*) n FROM unit_snapshots GROUP BY character")},
         est=db.estimate_stats(con(), _first_character(), 1), char=None,
@@ -599,27 +696,54 @@ def battle_state(cid, bid):
     map editor should affect the fight you are in, but moving it should not
     rewrite the chapter.
     """
-    setup_players = {p.name: p for p in load_players(cid)}
+    # Solo forms of every setup unit, so a rider can be reconstituted as its
+    # own body when a pair separates. load_players() folds partners away, and
+    # during a battle the pairing is battle state rather than setup.
+    solo = {}
+    for r in con().execute("SELECT * FROM chapter_players WHERE chapter_id = ?",
+                           (cid,)):
+        lead = _combatant(r)
+        eq = db.equipped_weapon(con(), r["name"])
+        if eq:
+            lead.weapon = weapon_named(eq)
+        solo[r["name"]] = ai.UnitOnMap(Pair(lead), pos=(r["x"], r["y"]),
+                                       name=r["name"])
     setup_enemies = {e.label: e for e in load_enemies(cid)}
+
     state = fbattle.BattleState()
     row = db.battle_row(con(), bid)
     state.turn, state.phase = row["turn"], row["phase"]
 
-    for u in db.battle_units(con(), bid):
-        src = (setup_players if u["side"] == "player" else setup_enemies).get(
-            u["name"])
-        if src is None:
-            continue                      # deleted from the setup mid-battle
-        live = copy.deepcopy(src)
-        live.pos = (u["x"], u["y"])
-        live.pair.lead.hp = u["cur_hp"]
-        if not u["alive"]:
-            live.pair.lead.hp = 0
+    units = db.battle_units(con(), bid)
+    hp_of = {(u["side"], u["name"]): u["cur_hp"] for u in units}
+    for u in units:
         if u["side"] == "player":
+            if u["riding"]:
+                continue                  # off the board, inside someone
+            src = solo.get(u["name"])
+            if src is None:
+                continue                  # deleted from the setup mid-battle
+            live = copy.deepcopy(src)
+            live.pos = (u["x"], u["y"])
+            live.pair.lead.hp = u["cur_hp"] if u["alive"] else 0
+            partner = solo.get(u["partner"] or "")
+            if partner is not None and u["partner"] != u["name"]:
+                support = copy.deepcopy(partner.pair.lead)
+                support.hp = hp_of.get(("player", u["partner"]), support.hp)
+                level = u["support_lv"] or "none"
+                boosted = pairup.apply_pair_up(live.pair.lead, support, level)
+                boosted.hp = live.pair.lead.hp
+                live.pair = Pair(boosted, support=support, level=level)
             if u["moved"]:
                 state.moved.add(u["name"])
             state.players.append(live)
         else:
+            src = setup_enemies.get(u["name"])
+            if src is None:
+                continue
+            live = copy.deepcopy(src)
+            live.pos = (u["x"], u["y"])
+            live.pair.lead.hp = u["cur_hp"] if u["alive"] else 0
             state.enemies.append(live)
     return state
 
@@ -661,12 +785,21 @@ def play_fragment(cid, bid, selected=None, message=""):
                    fbattle.attackable_from(me.pos, me.pair.lead.weapon,
                                            state.living_enemies(), grid)]
 
+    neighbours, pack, paired = [], [], None
+    if me is not None:
+        neighbours = [p.name for p in state.living_players()
+                      if p is not me and fbattle.adjacent(me.pos, p.pos)]
+        pack = db.inventory(con(), me.name)
+        paired = me.pair.support.name if me.pair.support else None
+
     outlook = fbattle.forecast_phase(state, grid, cfg(), battle_policy(),
                                      trials=400, seed=row["seed"])
     return render_template(
         "_play.html", cid=cid, bid=bid, state=state, row=row,
         rows=play_cells(cid, state, grid, moves, selected),
         selected=selected, moves=moves, targets=targets, outlook=outlook,
+        neighbours=neighbours, pack=pack, paired=paired,
+        convoy=db.inventory(con(), db.CONVOY),
         log=db.battle_log(con(), bid, limit=40), message=message,
         outcome=state.outcome())
 
@@ -791,6 +924,126 @@ def play_attack(cid):
     con().commit()
     _settle(cid, bid, state)
     return play_fragment(cid, bid, message=" · ".join(e.detail for e in events))
+
+
+@app.route("/chapter/<int:cid>/play/pair", methods=["POST"])
+def play_pair(cid):
+    """Step into an adjacent ally. Two bodies become one."""
+    bid = int(request.form["bid"])
+    name, ally_name = request.form.get("unit", ""), request.form.get("ally", "")
+    state = battle_state(cid, bid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    ally = next((p for p in state.living_players() if p.name == ally_name), None)
+    grid = load_grid(cid)
+    if me is None or ally is None or not fbattle.can_pair(me, ally, grid):
+        return play_fragment(cid, bid, selected=name,
+                             message="They have to be standing next to each "
+                                     "other, and neither already paired.")
+    level = request.form.get("level", "none")
+    ev = fbattle.pair_up(me, ally, level, state.turn)
+    c = con()
+    # `riding`, not `alive = 0`: a carried unit is off the board and perfectly
+    # well, and conflating the two would make a pair look like a casualty.
+    c.execute("UPDATE battle_units SET riding = 1, moved = 1 "
+              "WHERE battle_id = ? AND side='player' AND name = ?",
+              (bid, ally_name))
+    c.execute("UPDATE battle_units SET partner = ?, support_lv = ? "
+              "WHERE battle_id = ? AND side='player' AND name = ?",
+              (ally_name, level, bid, name))
+    state.moved.add(name)
+    state.players = [p for p in state.players if p.name != ally_name]
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(fbattle.PLAYER, ev.turn, ev.actor, ev.verb,
+                                ev.detail)])
+    con().commit()
+    return play_fragment(cid, bid, message=f"{name} is carrying {ally_name}.")
+
+
+@app.route("/chapter/<int:cid>/play/separate", methods=["POST"])
+def play_separate(cid):
+    """Split a pair, putting the partner down on a free adjacent tile."""
+    bid = int(request.form["bid"])
+    name = request.form.get("unit", "")
+    state = battle_state(cid, bid)
+    grid = load_grid(cid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    if me is None or me.pair.support is None:
+        return play_fragment(cid, bid, message="That unit is not paired.")
+    taken = {u.pos for u in state.living_players() + state.living_enemies()}
+    free = fbattle.free_tiles_around(me.pos, grid, taken)
+    if not free:
+        return play_fragment(cid, bid, selected=name,
+                             message="Nowhere to put them down — every "
+                                     "adjacent tile is blocked.")
+    support, ev = fbattle.separate(me, free[0], state.turn)
+    c = con()
+    c.execute("UPDATE battle_units SET riding = 0, x = ?, y = ?, moved = 1, "
+              "cur_hp = ? WHERE battle_id = ? AND side='player' AND name = ?",
+              (free[0][0], free[0][1], max(1, support.hp), bid, support.name))
+    c.execute("UPDATE battle_units SET partner = '', support_lv = 'none' "
+              "WHERE battle_id = ? AND side='player' AND name = ?", (bid, name))
+    state.moved.add(name)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(fbattle.PLAYER, ev.turn, ev.actor, ev.verb,
+                                ev.detail)])
+    con().commit()
+    return play_fragment(cid, bid,
+                         message=f"{support.name} steps out at "
+                                 f"{free[0][0]},{free[0][1]}.")
+
+
+@app.route("/chapter/<int:cid>/play/trade", methods=["POST"])
+def play_trade(cid):
+    """Hand an item to an adjacent ally, or to the convoy from anywhere."""
+    bid = int(request.form["bid"])
+    name, to = request.form.get("unit", ""), request.form.get("to", "")
+    state = battle_state(cid, bid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    if me is None:
+        return play_fragment(cid, bid, message="No such unit.")
+    if to != db.CONVOY:
+        other = next((p for p in state.living_players() if p.name == to), None)
+        if other is None or not fbattle.adjacent(me.pos, other.pos):
+            return play_fragment(cid, bid, selected=name,
+                                 message="Trading with a unit needs them "
+                                         "standing next to you.")
+    elif not cfg().f("assume.convoy_access_anywhere"):
+        return play_fragment(cid, bid, selected=name,
+                             message="Convoy access is switched off in config.")
+    if not db.move_item(con(), int(request.form["inv_id"]), to):
+        return play_fragment(cid, bid, selected=name,
+                             message=f"{to or 'The convoy'} has no room.")
+    db.log_events(con(), bid, [(fbattle.PLAYER, state.turn, name, "trade",
+                                f"to {to or 'convoy'}")])
+    con().commit()
+    return play_fragment(cid, bid, selected=name,
+                         message=f"Traded to {to or 'the convoy'}.")
+
+
+@app.route("/chapter/<int:cid>/play/use", methods=["POST"])
+def play_use(cid):
+    """Drink a vulnerary. Heals, spends a use, and ends the unit's turn."""
+    bid = int(request.form["bid"])
+    name = request.form.get("unit", "")
+    state = battle_state(cid, bid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    row = con().execute(
+        "SELECT i.*, t.heal FROM inventories i LEFT JOIN items t "
+        "ON t.name = i.item_name WHERE i.id = ?",
+        (int(request.form["inv_id"]),)).fetchone()
+    if me is None or row is None or not row["heal"]:
+        return play_fragment(cid, bid, message="Nothing healing to use.")
+    before = me.pair.lead.hp
+    me.pair.lead.hp = min(me.pair.lead.hp_max, before + row["heal"])
+    healed = me.pair.lead.hp - before
+    db.consume_use(con(), row["id"])
+    state.moved.add(name)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(fbattle.PLAYER, state.turn, name, "use",
+                                f"{row['item_name']} for {healed}")])
+    con().commit()
+    return play_fragment(cid, bid,
+                         message=f"{name} recovers {healed} HP.")
 
 
 @app.route("/chapter/<int:cid>/play/wait", methods=["POST"])
@@ -1019,5 +1272,5 @@ def targets_view(cid):
 
 
 if __name__ == "__main__":
-    print(f"database: {DB_PATH}")
+    print(f"database: {db_path()}")
     app.run(debug=True, port=int(os.environ.get("PORT", 5000)))

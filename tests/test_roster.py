@@ -14,12 +14,25 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "web"))
 
 _tmp = tempfile.mkdtemp()
-os.environ["FE13_DB"] = os.path.join(_tmp, "roster.db")
+_DB = os.path.join(_tmp, "roster.db")
+os.environ["FE13_DB"] = _DB
 
 import web.app as webapp  # noqa: E402
 from feaw import db as feawdb  # noqa: E402
 
 webapp.app.config["TESTING"] = True
+
+# web.app is a singleton, so every test module in one pytest process shares
+# whatever FE13_DB says at request time. Reassert this module's own database
+# before each test, or the modules quietly contaminate each other.
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _own_database():
+    os.environ["FE13_DB"] = _DB
+    yield
+
 client = webapp.app.test_client()
 
 _seq = iter(range(1000, 1999))

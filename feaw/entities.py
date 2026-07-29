@@ -66,6 +66,15 @@ DEFAULT_CONFIG = {
     "dual_support.plus_skill_rank_bonus": 4.0,
     "support.max_rank": 12.0,
     "dual_strike.max_per_fight": 4.0,
+    # Modelling choices, mirrored from seed.sql. They live here as well so the
+    # library runs with no database at all, AND so a database created before a
+    # key existed does not KeyError on it -- seed.sql only runs for a brand-new
+    # file, which makes it the wrong place for a value to live exclusively.
+    "assume.pavise_gates_on_melee": 1.0,
+    "assume.aegis_gates_on_ranged": 1.0,
+    "assume.lplus_skills_per_enemy": 2.0,
+    "assume.inventory_slots": 5.0,
+    "assume.convoy_access_anywhere": 1.0,
 }
 
 

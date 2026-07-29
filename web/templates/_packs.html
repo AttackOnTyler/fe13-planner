@@ -1,0 +1,81 @@
+{% if message %}<p class="note playmsg">{{ message }}</p>{% endif %}
+
+<p class="note">Packs hold <strong>{{ slots }}</strong> items; the convoy is unlimited, which is what makes a small pack workable. An equipped weapon overrides whatever the map editor's weapon field says — the editor sets what they deploy with, the pack is what they are actually carrying this run.</p>
+
+<h2>Convoy ({{ convoy|length }})</h2>
+{% if convoy %}
+<table>
+  {% for it in convoy %}
+  <tr>
+    <td>{{ it['item_name'] }}</td>
+    <td style="color:var(--dim)">{{ it['kind'] or '' }}</td>
+    <td class="num" style="color:var(--dim)">{{ it['uses_left'] if it['uses_left'] is not none else '∞' }}</td>
+    <td class="num">
+      <form hx-post="{{ url_for('packs_move', cid=cid) }}" hx-target="#packs" class="inline-del">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <select name="to" style="width:auto">
+          {% for o in owners %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
+        </select>
+        <button>Send</button>
+      </form>
+    </td>
+    <td class="num">
+      <form hx-post="{{ url_for('packs_drop', cid=cid) }}" hx-target="#packs" class="inline-del">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <button>discard</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="note">Empty.</p>
+{% endif %}
+
+{% for owner, pack in packs %}
+<h2>{{ owner }} <span style="color:var(--dim);font-family:var(--mono);font-size:11px">{{ pack|length }}/{{ slots }}</span></h2>
+{% if pack %}
+<table>
+  {% for it in pack %}
+  <tr>
+    <td class="{{ 'equipped' if it['equipped'] }}">{{ it['item_name'] }}{% if it['equipped'] %} <span class="pill ok">equipped</span>{% endif %}</td>
+    <td style="color:var(--dim)">{{ it['kind'] or '' }}</td>
+    <td class="num" style="color:var(--dim)">{{ it['uses_left'] if it['uses_left'] is not none else '∞' }}</td>
+    <td class="num">
+      {% if it['kind'] == 'weapon' and not it['equipped'] %}
+      <form hx-post="{{ url_for('packs_equip', cid=cid) }}" hx-target="#packs" class="inline-del">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <button>equip</button>
+      </form>
+      {% endif %}
+    </td>
+    <td class="num">
+      <form hx-post="{{ url_for('packs_move', cid=cid) }}" hx-target="#packs" class="inline-del">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <select name="to" style="width:auto">
+          <option value="">convoy</option>
+          {% for o in owners %}{% if o != owner %}<option value="{{ o }}">{{ o }}</option>{% endif %}{% endfor %}
+        </select>
+        <button>move</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="note">Empty.</p>
+{% endif %}
+{% endfor %}
+
+<h2>Hand something out</h2>
+<form hx-post="{{ url_for('packs_give', cid=cid) }}" hx-target="#packs" class="row">
+  <select name="item">
+    {% for i in items %}<option value="{{ i['name'] }}">{{ i['name'] }} · {{ i['kind'] }}</option>{% endfor %}
+  </select>
+  <select name="owner">
+    <option value="">convoy</option>
+    {% for o in owners %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
+  </select>
+  <button class="primary">Give</button>
+</form>
+<p class="note">This is the shop, the chest and the village reward all at once — the app does not know where an item came from, only that you now have it.</p>

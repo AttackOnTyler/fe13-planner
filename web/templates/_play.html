@@ -102,6 +102,75 @@
     {% else %}
     <p class="note">Nothing in weapon range from here. Move first — reachable tiles are lit on the map.</p>
     {% endif %}
+    {% if paired %}
+    <p class="eyebrow">Paired</p>
+    <form hx-post="{{ url_for('play_separate', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <span>carrying {{ paired }}</span>
+      <button>Separate</button>
+    </form>
+    <p class="note">Separating puts {{ paired }} on a free adjacent tile and strips the Pair Up bonuses — a second body on the board, at the cost of the lead's stats. Watch the table below.</p>
+    {% elif neighbours %}
+    <p class="eyebrow">Pair up with</p>
+    {% for n in neighbours %}
+    <form hx-post="{{ url_for('play_pair', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <input type="hidden" name="ally" value="{{ n }}">
+      <span>{{ n }}</span>
+      <select name="level" style="width:auto">
+        {% for lv in ['none','C','B','A','S'] %}<option>{{ lv }}</option>{% endfor %}
+      </select>
+      <button>Pair</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+
+    <p class="eyebrow" style="margin-top:14px">Pack ({{ pack|length }})</p>
+    {% if pack %}
+    {% for it in pack %}
+    <div class="packrow">
+      <span class="{{ 'equipped' if it['equipped'] }}">{{ it['item_name'] }}</span>
+      <span class="uses">{{ it['uses_left'] if it['uses_left'] is not none else '∞' }}</span>
+      {% if it['heal'] %}
+      <form hx-post="{{ url_for('play_use', cid=cid) }}" hx-target="#play" class="inline-del">
+        <input type="hidden" name="bid" value="{{ bid }}">
+        <input type="hidden" name="unit" value="{{ selected }}">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <button>Use</button>
+      </form>
+      {% endif %}
+      <form hx-post="{{ url_for('play_trade', cid=cid) }}" hx-target="#play" class="inline-del">
+        <input type="hidden" name="bid" value="{{ bid }}">
+        <input type="hidden" name="unit" value="{{ selected }}">
+        <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+        <select name="to" style="width:auto">
+          <option value="">convoy</option>
+          {% for n in neighbours %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+        </select>
+        <button>Trade</button>
+      </form>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="note">Empty. Fill packs from the <strong>Items</strong> panel on the Map section, or pull something out of the convoy.</p>
+    {% endif %}
+
+    {% if convoy %}
+    <p class="eyebrow" style="margin-top:12px">Convoy ({{ convoy|length }})</p>
+    {% for it in convoy %}
+    <form hx-post="{{ url_for('play_trade', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <input type="hidden" name="inv_id" value="{{ it['id'] }}">
+      <input type="hidden" name="to" value="{{ selected }}">
+      <span>{{ it['item_name'] }}</span>
+      <button>Take</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+
     <form hx-post="{{ url_for('play_wait', cid=cid) }}" hx-target="#play" style="margin-top:10px">
       <input type="hidden" name="bid" value="{{ bid }}">
       <input type="hidden" name="unit" value="{{ selected }}">

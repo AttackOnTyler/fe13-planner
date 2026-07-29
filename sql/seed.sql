@@ -17,7 +17,11 @@ INSERT OR REPLACE INTO config (key, value, provenance, notes) VALUES
  -- Modelling choices that are ours, not the game''s. These stay provisional.
  ('assume.pavise_gates_on_melee',    1.0, 'provisional', 'Pavise/+ halves melee physical only'),
  ('assume.aegis_gates_on_ranged',    1.0, 'provisional', 'Aegis/+ halves magic or range 2+'),
- ('assume.lplus_skills_per_enemy',   2.0, 'confirmed',   'Each enemy and boss draws two L+ skills');
+ ('assume.lplus_skills_per_enemy',   2.0, 'confirmed',   'Each enemy and boss draws two L+ skills'),
+ -- Logistics rules. Both are our reading of how Awakening behaves, not a
+ -- citation, so they stay provisional until someone checks them in-game.
+ ('assume.inventory_slots',          5.0, 'provisional', 'Items a unit can carry'),
+ ('assume.convoy_access_anywhere',   1.0, 'provisional', 'Any deployed unit reaches the convoy without standing next to anyone');
 
 INSERT OR REPLACE INTO skills (name, kind, proc_stat, proc_div, lunatic_plus, notes) VALUES
  -- Offensive procs. Only ONE fires per attack; priority order is

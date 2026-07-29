@@ -89,6 +89,73 @@ def move_unit(unit, tile: Tile, grid: Grid, turn: int) -> Event:
                  f"{was[0]},{was[1]} → {tile[0]},{tile[1]}")
 
 
+def adjacent(a: Tile, b: Tile) -> bool:
+    return threat.manhattan(a, b) == 1
+
+
+def free_tiles_around(tile: Tile, grid: Grid, taken: Set[Tile]) -> List[Tile]:
+    """Where a separating partner can be put down."""
+    return [t for t in threat.neighbours(tile)
+            if grid.in_bounds(t) and t not in taken
+            and grid.terrain(t).cost_for(threat.FOOT) < threat.IMPASSABLE]
+
+
+def can_pair(lead, ally, grid: Grid) -> bool:
+    return (lead is not ally and lead.pair.support is None
+            and ally.pair.support is None and adjacent(lead.pos, ally.pos))
+
+
+def pair_up(lead, ally, level: str, turn: int) -> Event:
+    """Ally steps into `lead` and rides along. Returns the log event.
+
+    The caller removes `ally` from the map: a pair is ONE body, which is the
+    rule that makes pair-up both a defensive tool and a way to fit more units
+    through a chokepoint.
+    """
+    from . import pairup
+    boosted = pairup.apply_pair_up(lead.pair.lead, ally.pair.lead, level)
+    lead.pair = Pair(boosted, support=ally.pair.lead, level=level)
+    return Event(turn, PLAYER, lead.name, "pair", f"carrying {ally.name}")
+
+
+def separate(lead, tile: Tile, turn: int):
+    """Split a pair: the partner steps out onto `tile` as its own unit.
+
+    Returns (partner_combatant, event). The lead loses the Pair Up bonuses,
+    which is the cost -- separating to get a second body on the board can
+    drop the lead below a breakpoint, and the readout will show it.
+    """
+    support = lead.pair.support
+    if support is None:
+        return None, None
+    lead.pair = Pair(_strip_pair_bonus(lead, support))
+    return support, Event(turn, PLAYER, lead.name, "separate",
+                          f"{support.name} to {tile[0]},{tile[1]}")
+
+
+def _strip_pair_bonus(lead, support):
+    """Undo apply_pair_up by recomputing the lead from its base stats.
+
+    Recomputed rather than subtracted: the threshold bonus depends on the
+    support's stats, and re-deriving cannot drift the way an inverse would.
+    """
+    from . import pairup
+    import copy
+    bare = copy.deepcopy(lead.pair.lead)
+    bonus = pairup.pair_up_bonus(
+        {"str": support.str_, "mag": support.mag, "skl": support.skl,
+         "spd": support.spd, "lck": support.lck, "def": support.def_,
+         "res": support.res, "mov": 0}, support.class_name, lead.pair.level)
+    bare.str_ -= bonus.get("str", 0)
+    bare.mag -= bonus.get("mag", 0)
+    bare.skl -= bonus.get("skl", 0)
+    bare.spd -= bonus.get("spd", 0)
+    bare.lck -= bonus.get("lck", 0)
+    bare.def_ -= bonus.get("def", 0)
+    bare.res -= bonus.get("res", 0)
+    return bare
+
+
 def resolve_attack(attacker, defender, cfg: Config, rng: random.Random,
                    turn: int, phase: str = PLAYER,
                    attack_range: int = 1) -> List[Event]:

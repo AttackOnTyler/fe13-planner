@@ -172,6 +172,42 @@ CREATE INDEX IF NOT EXISTS idx_snap_char_level
     ON unit_snapshots(character, level);
 
 -- =========================================================
+-- ITEMS, INVENTORY AND THE CONVOY
+--
+-- `weapons` holds combat statistics. `items` is the catalog of everything a
+-- unit can CARRY, which includes weapons (mirrored in automatically) plus
+-- vulneraries, staves, keys, seals and stat boosters. Two tables rather than
+-- one because a weapon's Mt/Hit/crit are combat data the resolver reads, and
+-- an item's uses and heal amount are logistics the resolver never sees.
+--
+-- The convoy is not a special case: it is an inventory row with an empty
+-- owner. That means trading to the convoy and trading to a unit are the same
+-- operation with a different destination, which is the point.
+-- =========================================================
+CREATE TABLE IF NOT EXISTS items (
+    name        TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL DEFAULT 'other',
+                -- weapon|consumable|staff|key|seal|booster|other
+    uses        INTEGER,            -- NULL means unlimited
+    heal        INTEGER NOT NULL DEFAULT 0,
+    price       INTEGER,
+    notes       TEXT NOT NULL DEFAULT '',
+    builtin     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS inventories (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    owner       TEXT NOT NULL DEFAULT '',   -- character name; '' is the convoy
+    item_name   TEXT NOT NULL,
+    uses_left   INTEGER,
+    equipped    INTEGER NOT NULL DEFAULT 0,
+    slot        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_owner
+    ON inventories(run_id, owner);
+
+-- =========================================================
 -- PLAYING A CHAPTER
 -- A chapter is a *setup*, authored once in the map editor. A battle is one
 -- attempt at it, and it is where game state lives: current HP, who has moved,
@@ -199,7 +235,13 @@ CREATE TABLE IF NOT EXISTS battle_units (
     x           INTEGER NOT NULL, y INTEGER NOT NULL,
     cur_hp      INTEGER NOT NULL,
     moved       INTEGER NOT NULL DEFAULT 0,
-    alive       INTEGER NOT NULL DEFAULT 1
+    alive       INTEGER NOT NULL DEFAULT 1,
+    -- Pair Up formed DURING the battle, as opposed to chapter_players.partner
+    -- which is how they deployed. `riding` is distinct from dead: a carried
+    -- unit is off the board but perfectly well.
+    partner     TEXT NOT NULL DEFAULT '',
+    support_lv  TEXT NOT NULL DEFAULT 'none',
+    riding      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_battle_units ON battle_units(battle_id);
 
