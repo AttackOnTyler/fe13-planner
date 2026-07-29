@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import re
 import sqlite3
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
 from .entities import Combatant, Config, Ruleset, Weapon
@@ -30,6 +32,8 @@ MIGRATIONS = [
     ("terrain_types", "color", "TEXT"),
     ("terrain_types", "pattern", "TEXT NOT NULL DEFAULT 'solid'"),
     ("weapons", "builtin", "INTEGER NOT NULL DEFAULT 0"),
+    ("runs", "active", "INTEGER NOT NULL DEFAULT 0"),
+    ("battles", "run_id", "INTEGER"),
 ]
 
 
@@ -59,8 +63,10 @@ def init_db(path: str = "fe13.db", seed: bool = True) -> sqlite3.Connection:
         with open(os.path.join(SQL_DIR, "seed.sql")) as fh:
             con.executescript(fh.read())
     # Unconditional, not gated on `seed`: an existing database predates the
-    # terrain palette and would otherwise open with no brushes at all.
+    # terrain palette and the roster, and would otherwise open with no brushes
+    # and an empty character list despite having the data to fill both.
     ensure_builtin_terrain(con)
+    backfill_roster(con)
     con.commit()
     return con
 
@@ -523,20 +529,209 @@ def delete_terrain(con: sqlite3.Connection, name: str) -> bool:
 
 # ------------------------------------------------------------------- ruleset
 def active_run(con: sqlite3.Connection) -> sqlite3.Row:
-    """The single run row, created on first use.
+    """The run currently being played, created on first use.
 
-    One run per database is the whole model: a playthrough is a file, and a
-    second attempt at the game is a second `FE13_DB`. That keeps position
-    history from pooling across runs played under different rules, which would
-    be silently wrong -- a Lunatic reset and a Lunatic+ reset are not the same
-    position even with identical units on identical tiles.
+    Exactly one run is active at a time and the header switches it. Runs are
+    real rows rather than separate database files, because the whole point of
+    keeping several is that they can be *compared* -- a character at level 12
+    in your second attempt is evidence about level 12 in your third, and that
+    only works if they live in one place.
     """
-    r = con.execute("SELECT * FROM runs ORDER BY id LIMIT 1").fetchone()
+    r = con.execute("SELECT * FROM runs WHERE active = 1 "
+                    "ORDER BY id DESC LIMIT 1").fetchone()
     if r is None:
-        con.execute("INSERT INTO runs (name) VALUES ('run 1')")
-        con.commit()
         r = con.execute("SELECT * FROM runs ORDER BY id LIMIT 1").fetchone()
-    return r
+        if r is None:
+            con.execute("INSERT INTO runs (name, active) VALUES ('run 1', 1)")
+            con.commit()
+            return active_run(con)
+        con.execute("UPDATE runs SET active = 1 WHERE id = ?", (r["id"],))
+        con.commit()
+    return con.execute("SELECT * FROM runs WHERE active = 1 "
+                       "ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def list_runs(con: sqlite3.Connection) -> List[sqlite3.Row]:
+    return con.execute("SELECT * FROM runs ORDER BY id").fetchall()
+
+
+def new_run(con: sqlite3.Connection, name: str,
+            like: Optional[sqlite3.Row] = None) -> int:
+    """Start a fresh playthrough, inheriting the current ruleset by default."""
+    like = like or active_run(con)
+    con.execute("UPDATE runs SET active = 0")
+    cur = con.execute(
+        "INSERT INTO runs (name, difficulty, mode, dlc_owned, active) "
+        "VALUES (?,?,?,?,1)",
+        (name.strip() or f"run {len(list_runs(con)) + 1}",
+         like["difficulty"], like["mode"], like["dlc_owned"]))
+    con.commit()
+    return cur.lastrowid
+
+
+def switch_run(con: sqlite3.Connection, run_id: int) -> bool:
+    if con.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone() is None:
+        return False
+    con.execute("UPDATE runs SET active = 0")
+    con.execute("UPDATE runs SET active = 1 WHERE id = ?", (run_id,))
+    con.commit()
+    return True
+
+
+# ----------------------------------------------------------------- roster
+def list_characters(con: sqlite3.Connection) -> List[sqlite3.Row]:
+    return con.execute("SELECT * FROM characters ORDER BY sort_order, name"
+                       ).fetchall()
+
+
+def backfill_roster(con: sqlite3.Connection) -> List[str]:
+    """Seed characters and snapshots from units already placed on chapters.
+
+    Anyone who entered chapters before the roster existed would otherwise face
+    an empty dropdown and no history, despite having done all the typing. The
+    unit rows are the evidence -- this just reads it. Runs on every open and
+    is a no-op once everyone is known.
+    """
+    added: List[str] = []
+    known = {c["name"] for c in list_characters(con)}
+    rows = con.execute(
+        "SELECT p.*, c.number AS chapter_num FROM chapter_players p "
+        "JOIN chapters c ON c.id = p.chapter_id ORDER BY p.id").fetchall()
+    for r in rows:
+        if r["name"] in known:
+            continue
+        upsert_character(con, r["name"], class_name=r["class_name"] or "",
+                         join_chapter=str(r["chapter_num"] or ""),
+                         join_level=r["level"],
+                         movement_type=r["movement_type"] or "foot",
+                         mov=r["mov"] or 5)
+        known.add(r["name"])
+        added.append(r["name"])
+    # Snapshots too, but only for characters with no history at all -- a
+    # partial history is the user's, and re-deriving over it would
+    # double-count. The set is computed ONCE up front: a character placed in
+    # three chapters must contribute three stat lines, and checking row by row
+    # would record the first and skip the rest.
+    already = {r["character"] for r in
+               con.execute("SELECT DISTINCT character FROM unit_snapshots")}
+    for r in rows:
+        if r["name"] in already:
+            continue
+        record_snapshot(
+            con, r["name"], r["level"] or 1,
+            {k: r[k] for k in STAT_KEYS},
+            chapter_num=str(r["chapter_num"] or ""),
+            class_name=r["class_name"] or "",
+            weapon_name=r["weapon_name"] or "", skills=r["skills"] or "[]")
+    return added
+
+
+def upsert_character(con: sqlite3.Connection, name: str, *,
+                     class_name: str = "", join_chapter: str = "",
+                     join_level: Optional[int] = None,
+                     movement_type: str = "foot", mov: int = 5,
+                     notes: str = "") -> str:
+    """Add or update a character. Names are the identity across every run."""
+    name = " ".join(name.split()).strip()
+    if not name:
+        raise ValueError("a character needs a name")
+    con.execute(
+        "INSERT INTO characters (name, class_name, join_chapter, join_level, "
+        "movement_type, mov, notes) VALUES (?,?,?,?,?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET class_name=excluded.class_name, "
+        "join_chapter=excluded.join_chapter, join_level=excluded.join_level, "
+        "movement_type=excluded.movement_type, mov=excluded.mov, "
+        "notes=excluded.notes",
+        (name, class_name, join_chapter, join_level, movement_type, mov, notes))
+    con.commit()
+    return name
+
+
+def delete_character(con: sqlite3.Connection, name: str) -> bool:
+    """Drop a character. Snapshots survive -- they are evidence, not config."""
+    cur = con.execute("DELETE FROM characters WHERE name = ?", (name,))
+    con.commit()
+    return cur.rowcount > 0
+
+
+# --------------------------------------------------------------- snapshots
+STAT_KEYS = ("hp", "str", "mag", "skl", "spd", "lck", "def", "res")
+
+
+def record_snapshot(con: sqlite3.Connection, character: str, level: int,
+                    stats: Dict[str, int], *, run_id: Optional[int] = None,
+                    chapter_num: str = "", class_name: str = "",
+                    weapon_name: str = "", skills: str = "[]") -> int:
+    """Bank what a character looked like at a level. This is the dataset.
+
+    Recorded every time you place a unit, which means the averaging gets
+    better purely as a side effect of playing -- no separate bookkeeping step
+    to forget.
+    """
+    if run_id is None:
+        run_id = active_run(con)["id"]
+    cur = con.execute(
+        "INSERT INTO unit_snapshots (run_id, character, chapter_num, level, "
+        "class_name, hp, str, mag, skl, spd, lck, def, res, weapon_name, "
+        "skills) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (run_id, character, chapter_num, level, class_name,
+         *[stats.get(k) for k in STAT_KEYS], weapon_name, skills))
+    con.commit()
+    return cur.lastrowid
+
+
+@dataclass
+class StatEstimate:
+    """Averaged stats for a character at a level, and how sure we are."""
+    character: str
+    level: int
+    stats: Dict[str, int]
+    samples: int
+    levels_used: List[int]
+    exact: bool          # True when the samples are at the level asked for
+
+    def note(self) -> str:
+        if not self.samples:
+            return "no history for this character yet"
+        span = ("level " + str(self.level)) if self.exact else \
+            "levels " + "/".join(str(x) for x in self.levels_used)
+        return (f"averaged from {self.samples} recorded "
+                f"{'entry' if self.samples == 1 else 'entries'} at {span}")
+
+
+def estimate_stats(con: sqlite3.Connection, character: str, level: int,
+                   window: int = 1) -> StatEstimate:
+    """Average a character's recorded stats at `level`, widening if need be.
+
+    Exact-level rows win outright when any exist: they are the same question
+    being asked. Only when there are none does it widen to level +/- window,
+    which trades a little accuracy for having an answer at all. Averaging a
+    level 5 and a level 7 to guess level 6 is a real approximation and the
+    caller is told so via `exact`.
+    """
+    def rows_for(lo, hi):
+        return con.execute(
+            "SELECT * FROM unit_snapshots WHERE character = ? "
+            "AND level BETWEEN ? AND ?", (character, lo, hi)).fetchall()
+
+    rows = rows_for(level, level)
+    exact = bool(rows)
+    if not rows and window:
+        rows = rows_for(level - window, level + window)
+    if not rows:
+        return StatEstimate(character, level, {}, 0, [], False)
+
+    stats: Dict[str, int] = {}
+    for key in STAT_KEYS:
+        vals = [r[key] for r in rows if r[key] is not None]
+        if vals:
+            # Round half DOWN, not to even. An average of 20.5 Speed becomes
+            # 20, because this tool exists to avoid overstating what a unit
+            # survives -- and Python's default banker's rounding would give
+            # 20 here but 22 for 21.5, which is worse than either rule.
+            stats[key] = math.ceil(sum(vals) / len(vals) - 0.5)
+    return StatEstimate(character, level, stats, len(rows),
+                        sorted({r["level"] for r in rows}), exact)
 
 
 def load_ruleset(con: sqlite3.Connection) -> Ruleset:

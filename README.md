@@ -10,7 +10,7 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 169 passed
+uv run pytest                        # 191 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
@@ -18,6 +18,7 @@ uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
 uv run python tests/test_play.py     # 18/18  moving, attacking, enemy phase, battle
+uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill, pair-up
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -97,13 +98,13 @@ feaw/position.py   canonical position serialisation, hashing, outcome store
 feaw/targets.py    stat breakpoints and exact binomial odds of reaching them
 feaw/team.py       pairing evaluation and deployment selection
 feaw/battle.py     playing a chapter: moves, attacks, live enemy phase
-feaw/db.py         loaders, L+ skill reroll, ruleset, column migrations
+feaw/db.py         loaders, ruleset, migrations, roster, snapshots, runs
 web/app.py         Flask + htmx level editor and analysis workbench
 web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 169 tests
+tests/             one file per layer, 191 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -215,6 +216,50 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## One data model (v7)
+
+Four features people ask for separately -- a character dropdown, stats that
+remember previous runs, telling one playthrough from another, and pair-up --
+are one model, and building them apart is what makes each of them awkward:
+
+```
+characters        WHO exists in the game.       Reference, run-independent.
+runs              WHICH playthrough.            Ruleset, gold, renown; one active.
+unit_snapshots    WHAT a character was, at a    (character, run, level).
+                  level, in a run.              The averaging source.
+chapter_players   WHERE they deploy, and with   Per chapter, partner + support.
+                  whom.
+battles           ONE attempt at a chapter.     Live HP, positions, turn.
+```
+
+The join that pays: pick a character and a level, and `estimate_stats` answers
+*what were they last time I had them here* by averaging **your own** recorded
+runs. Exact-level rows win outright when they exist; only when there are none
+does it widen to level ±1, and the form says which happened. With no history
+it prefills nothing and says so -- a guessed stat line that looks
+authoritative is worse than an empty field.
+
+Snapshots are written when you **place a unit**, so the dataset grows purely
+as a side effect of playing. No separate bookkeeping step to forget. They also
+pool across runs on purpose: a character at level 12 in your second attempt is
+evidence about level 12 in your third, which is only true because runs are
+rows in one database rather than separate files.
+
+Averages round **half down**. 20.5 Speed becomes 20, because the tool exists
+to avoid overstating what a unit survives, and Python's default banker's
+rounding would give 20 here but 22 for 21.5.
+
+**Pair Up finally reaches the map.** `chapter_players.partner` and
+`support_level` had been in the schema since v1 and were written by nobody. A
+paired unit is one body: the lead holds the tile, the partner is dropped from
+the deployed list and rides along, donating stats via `pairup.apply_pair_up`
+plus Dual Strike and Dual Guard. So the Team page's recommendations are now
+things you can actually field.
+
+Databases that predate all this are backfilled on open -- `backfill_roster`
+reads the units you already entered and derives the roster and one snapshot
+per placement from them, because those rows were always the evidence.
 
 ## Playing a chapter (v6)
 

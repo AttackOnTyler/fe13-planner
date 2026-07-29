@@ -27,6 +27,16 @@
   </select>
   <a class="btnlink" href="{{ url_for('index', new=1) }}">+ New chapter</a>
   {% endif %}
+  {% if run %}
+  <form method="post" action="{{ url_for('run_switch') }}" class="ruleset">
+    <select name="run_id" title="which playthrough" onchange="this.form.submit()">
+      {% for r in runs %}
+      <option value="{{ r['id'] }}" {% if r['id'] == run['id'] %}selected{% endif %}>
+        {{ r['name'] }} · {{ r['difficulty'] }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  {% endif %}
   {% if chapter %}
   <form method="post" action="/run" class="ruleset" onchange="this.submit()">
     <input type="hidden" name="cid" value="{{ cid }}">

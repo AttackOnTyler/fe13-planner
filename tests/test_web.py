@@ -868,11 +868,12 @@ def test_migration_adds_a_missing_column_to_an_older_database():
     con.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL,"
                 " difficulty TEXT NOT NULL DEFAULT 'lunatic+',"
                 " mode TEXT NOT NULL DEFAULT 'classic')")
-    assert "dlc_owned" not in {
-        r["name"] for r in con.execute("PRAGMA table_info(runs)")}
-    assert feawdb.migrate(con) == ["runs.dlc_owned"]
-    assert "dlc_owned" in {
-        r["name"] for r in con.execute("PRAGMA table_info(runs)")}
+    cols = lambda: {r["name"] for r in con.execute("PRAGMA table_info(runs)")}
+    assert "dlc_owned" not in cols()
+    # Every runs.* column added since this database's shape was current.
+    expected = [f"runs.{c}" for t, c, _ in feawdb.MIGRATIONS if t == "runs"]
+    assert feawdb.migrate(con) == expected
+    assert cols() >= set(c.split(".")[1] for c in expected)
     assert feawdb.migrate(con) == []          # idempotent
     con.close()
 

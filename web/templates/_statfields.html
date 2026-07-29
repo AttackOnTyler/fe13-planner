@@ -1,0 +1,65 @@
+{% set s = est.stats %}
+<p class="note prefill {{ 'exact' if est.exact else ('approx' if est.samples else 'none') }}">
+  {% if est.samples %}
+    {% if est.exact %}<span class="pill ok">from your runs</span>
+    {% else %}<span class="pill warn">approximated</span>{% endif %}
+    {{ est.note() }} —
+    {% if est.exact %}
+    this is what {{ est.character }} actually was at level {{ est.level }} in your recorded play.
+    {% else %}
+    averaging across levels is a real approximation; correct anything the game disagrees with.
+    {% endif %}
+  {% else %}
+    <span class="pill">no history</span>
+    {% if name %}{{ name }} has{% else %}This character has{% endif %} never been recorded at any level, so nothing is prefilled. Type what the game shows you — that becomes the baseline for next time.
+  {% endif %}
+</p>
+
+<label>Class</label>
+<input name="p_class" value="{{ char['class_name'] if char else '' }}">
+
+<div class="row">
+  <div><label>HP</label><input name="p_hp" type="number" value="{{ s.hp if s.hp is defined else '' }}"></div>
+  <div><label>Str</label><input name="p_str" type="number" value="{{ s.str if s.str is defined else '' }}"></div>
+  <div><label>Mag</label><input name="p_mag" type="number" value="{{ s.mag if s.mag is defined else '' }}"></div>
+  <div><label>Skl</label><input name="p_skl" type="number" value="{{ s.skl if s.skl is defined else '' }}"></div>
+</div>
+<div class="row">
+  <div><label>Spd</label><input name="p_spd" type="number" value="{{ s.spd if s.spd is defined else '' }}"></div>
+  <div><label>Lck</label><input name="p_lck" type="number" value="{{ s.lck if s.lck is defined else '' }}"></div>
+  <div><label>Def</label><input name="p_def" type="number" value="{{ s.def if s.def is defined else '' }}"></div>
+  <div><label>Res</label><input name="p_res" type="number" value="{{ s.res if s.res is defined else '' }}"></div>
+</div>
+
+<div class="row">
+  <div><label>Weapon</label>
+    <select name="p_weapon">{% for w in weapons %}<option {% if w=='Bronze Sword' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
+  <div><label>Mov</label>
+    <input name="p_mov" type="number" value="{{ char['mov'] if char else 5 }}"></div>
+  <div><label>Moves like</label>
+    <select name="p_movement">
+      {% for m in movement_types %}
+      <option {% if char and char['movement_type'] == m %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+    </select></div>
+</div>
+
+<div class="row">
+  <div><label>Pair Up partner</label>
+    <select name="p_partner">
+      <option value="">— solo —</option>
+      {% for p in players %}
+      {% if p.name != name %}<option value="{{ p.name }}">{{ p.name }}</option>{% endif %}
+      {% endfor %}
+    </select></div>
+  <div><label>Support</label>
+    <select name="p_support">
+      {% for lv in ['none', 'C', 'B', 'A', 'S'] %}<option>{{ lv }}</option>{% endfor %}
+    </select></div>
+</div>
+<p class="note">A paired unit is one body on the map — the lead holds the tile, the partner rides along and donates stats, Dual Strike and Dual Guard. The partner must already be placed on this chapter.</p>
+
+<label>Skills</label>
+<div class="checks">
+  {% for sk in unit_skills %}<label><input type="checkbox" name="p_skills" value="{{ sk }}"> {{ sk }}</label>{% endfor %}
+</div>

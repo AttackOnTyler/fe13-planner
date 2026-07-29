@@ -124,6 +124,54 @@ CREATE TABLE IF NOT EXISTS terrain_types (
 );
 
 -- =========================================================
+-- THE ROSTER AND ITS HISTORY
+--
+-- One model, four layers, each owning exactly one thing:
+--
+--   characters      WHO exists in the game.        Reference. Run-independent.
+--   runs            WHICH playthrough.             Ruleset, gold, renown.
+--   unit_snapshots  WHAT a character looked like   (character, run, level).
+--                   at a level, in a run.          The averaging source.
+--   chapter_players WHERE they deploy.             Per chapter, with partner.
+--   battles         ONE attempt at a chapter.      Live HP and positions.
+--
+-- The join that makes the whole thing pay off: pick a character and a level,
+-- and unit_snapshots answers "what were they, last time I had them here" by
+-- averaging your own recorded runs at that level +/- 1. Nobody else's data is
+-- needed and none of it is guessed -- it is your run, played back at you.
+-- =========================================================
+CREATE TABLE IF NOT EXISTS characters (
+    name          TEXT PRIMARY KEY,
+    class_name    TEXT NOT NULL DEFAULT '',
+    join_chapter  TEXT NOT NULL DEFAULT '',
+    join_level    INTEGER,
+    movement_type TEXT NOT NULL DEFAULT 'foot',
+    mov           INTEGER NOT NULL DEFAULT 5,
+    notes         TEXT NOT NULL DEFAULT '',
+    -- 'user' means you typed it while playing, which is the only provenance
+    -- this project will assert without a citation. A sourced import would set
+    -- 'sourced' and name where it came from in notes.
+    provenance    TEXT NOT NULL DEFAULT 'user',
+    sort_order    INTEGER NOT NULL DEFAULT 100
+);
+
+CREATE TABLE IF NOT EXISTS unit_snapshots (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+    character   TEXT NOT NULL,
+    chapter_num TEXT NOT NULL DEFAULT '',
+    level       INTEGER NOT NULL,
+    class_name  TEXT NOT NULL DEFAULT '',
+    hp INTEGER, str INTEGER, mag INTEGER, skl INTEGER,
+    spd INTEGER, lck INTEGER, def INTEGER, res INTEGER,
+    weapon_name TEXT NOT NULL DEFAULT '',
+    skills      TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_snap_char_level
+    ON unit_snapshots(character, level);
+
+-- =========================================================
 -- PLAYING A CHAPTER
 -- A chapter is a *setup*, authored once in the map editor. A battle is one
 -- attempt at it, and it is where game state lives: current HP, who has moved,
@@ -133,6 +181,7 @@ CREATE TABLE IF NOT EXISTS terrain_types (
 CREATE TABLE IF NOT EXISTS battles (
     id          INTEGER PRIMARY KEY,
     chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    run_id      INTEGER REFERENCES runs(id),
     label       TEXT NOT NULL DEFAULT 'attempt',
     turn        INTEGER NOT NULL DEFAULT 1,
     phase       TEXT NOT NULL DEFAULT 'player',   -- player|enemy
@@ -260,6 +309,10 @@ CREATE TABLE IF NOT EXISTS runs (
     difficulty  TEXT NOT NULL DEFAULT 'lunatic+',
     mode        TEXT NOT NULL DEFAULT 'classic',
     dlc_owned   INTEGER NOT NULL DEFAULT 0,
+    -- Exactly one run is active; the header switches it. Snapshots are still
+    -- averaged ACROSS runs, because a character at level 12 in your second
+    -- attempt is evidence about level 12 in your third.
+    active      INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     gold        INTEGER NOT NULL DEFAULT 0,
     renown      INTEGER NOT NULL DEFAULT 0

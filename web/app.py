@@ -20,7 +20,7 @@ from flask import Flask, g, redirect, render_template, request, url_for
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from feaw import ai, analysis as fanalysis, db, position, targets  # noqa: E402
-from feaw import battle as fbattle, team, threat  # noqa: E402
+from feaw import battle as fbattle, pairup, team, threat  # noqa: E402
 from feaw.entities import (DIFFICULTIES, MODES, Combatant, Config,  # noqa: E402
                            Pair, Ruleset, Weapon)
 from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
@@ -144,11 +144,32 @@ def load_enemies(cid):
 
 
 def load_players(cid):
+    """Deployed units, with Pair Up applied where a partner is set.
+
+    The partner is a character name, resolved against the other units placed
+    on this chapter. A paired unit is ONE body on the map: the lead occupies
+    the tile and the partner rides along, which is why the partner is dropped
+    from the deployed list rather than drawn beside them.
+    """
+    rows = list(con().execute(
+        "SELECT * FROM chapter_players WHERE chapter_id = ? ORDER BY id", (cid,)))
+    by_name = {r["name"]: r for r in rows}
+    riding = {r["partner"] for r in rows
+              if r["partner"] and r["partner"] in by_name}
     out = []
-    for r in con().execute(
-            "SELECT * FROM chapter_players WHERE chapter_id = ? ORDER BY id", (cid,)):
+    for r in rows:
+        if r["name"] in riding:
+            continue                       # carried by someone else
         lead = _combatant(r)
-        out.append(ai.UnitOnMap(Pair(lead), pos=(r["x"], r["y"]), name=r["name"]))
+        partner_row = by_name.get(r["partner"] or "")
+        if partner_row is not None and partner_row["name"] != r["name"]:
+            support = _combatant(partner_row)
+            level = r["support_level"] or "none"
+            pair = Pair(pairup.apply_pair_up(lead, support, level),
+                        support=support, level=level)
+        else:
+            pair = Pair(lead)
+        out.append(ai.UnitOnMap(pair, pos=(r["x"], r["y"]), name=r["name"]))
     return out
 
 
@@ -261,10 +282,73 @@ def create_chapter():
 
 
 def page_context(cid, section):
-    """Chrome every routed section shares: chapter list, ruleset, nav."""
+    """Chrome every routed section shares: chapter list, run, ruleset, nav."""
     return dict(chapters=chapters(), chapter=chapter_row(cid), cid=cid,
                 rules=ruleset(), difficulties=DIFFICULTIES, modes=MODES,
+                runs=db.list_runs(con()), run=db.active_run(con()),
                 section=section)
+
+
+@app.route("/run/new", methods=["POST"])
+def run_new():
+    db.new_run(con(), request.form.get("name", ""))
+    return redirect(request.referrer or url_for("index"))
+
+
+@app.route("/run/switch", methods=["POST"])
+def run_switch():
+    db.switch_run(con(), int(request.form.get("run_id") or 0))
+    return redirect(request.referrer or url_for("index"))
+
+
+# --------------------------------------------------------------- the roster
+@app.route("/chapter/<int:cid>/character", methods=["POST"])
+def add_character(cid):
+    f = request.form
+    try:
+        db.upsert_character(
+            con(), f.get("c_name", ""), class_name=f.get("c_class", ""),
+            join_chapter=f.get("c_join", ""),
+            join_level=int(f["c_level"]) if f.get("c_level") else None,
+            movement_type=f.get("c_movement", "foot"),
+            mov=int(f.get("c_mov") or 5), notes=f.get("c_notes", ""))
+    except ValueError:
+        pass
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/character/delete", methods=["POST"])
+def remove_character(cid):
+    db.delete_character(con(), request.form.get("name", ""))
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/prefill", methods=["POST"])
+def prefill(cid):
+    """Stat fields for a character at a level, averaged from your own runs.
+
+    The fallback chain is deliberately visible rather than silent: exact level
+    if you have it, level +/- 1 if you do not, and an honest blank with a note
+    if this character has never been recorded. A guessed stat line that looks
+    authoritative is worse than an empty form.
+    """
+    name = request.form.get("p_name", "")
+    level = int(request.form.get("p_level") or 1)
+    est = db.estimate_stats(con(), name, level) if name else \
+        db.estimate_stats(con(), "", level)
+    char = con().execute("SELECT * FROM characters WHERE name = ?",
+                         (name,)).fetchone()
+    return render_template("_statfields.html", est=est, char=char,
+                           weapons=weapon_names(),
+                           unit_skills=db.fixed_skill_pool(con()),
+                           movement_types=MOVEMENT_TYPES,
+                           characters=db.list_characters(con()),
+                           players=load_players(cid), name=name, level=level)
+
+
+def _first_character():
+    rows = db.list_characters(con())
+    return rows[0]["name"] if rows else ""
 
 
 @app.route("/chapter/<int:cid>")
@@ -283,6 +367,11 @@ def editor(cid):
         movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
         enemy_skills=db.enemy_skill_pool(con(), rules),
         unit_skills=db.fixed_skill_pool(con()),
+        characters=db.list_characters(con()),
+        snapshot_counts={r["character"]: r["n"] for r in con().execute(
+            "SELECT character, COUNT(*) n FROM unit_snapshots GROUP BY character")},
+        est=db.estimate_stats(con(), _first_character(), 1), char=None,
+        name=_first_character(), level=1,
         weapons=weapon_names(), weapon_rows=db.list_weapons(con()),
         weapon_types=db.WEAPON_TYPES, weapon_ranks=db.WEAPON_RANKS,
         effective_tags=db.EFFECTIVE_TAGS,
@@ -434,18 +523,37 @@ def paint(cid):
             "DELETE FROM chapter_players WHERE chapter_id=? "
             "AND (name=? OR (x=? AND y=?))",
             (cid, f.get("p_name") or "Unit", x, y))
+        name = f.get("p_name") or "Unit"
+        stats = {"hp": int(f.get("p_hp") or 20), "str": int(f.get("p_str") or 8),
+                 "mag": int(f.get("p_mag") or 0), "skl": int(f.get("p_skl") or 6),
+                 "spd": int(f.get("p_spd") or 7), "lck": int(f.get("p_lck") or 5),
+                 "def": int(f.get("p_def") or 6), "res": int(f.get("p_res") or 2)}
+        level = int(f.get("p_level") or 1)
+        skills = json.dumps(request.form.getlist("p_skills"))
+        partner = f.get("p_partner", "")
         con().execute(
             "INSERT INTO chapter_players (chapter_id,name,class_name,level,hp,"
-            "str,mag,skl,spd,lck,def,res,weapon_name,mov,movement_type,x,y,skills) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (cid, f.get("p_name") or "Unit", f.get("p_class", ""),
-             int(f.get("p_level") or 1), int(f.get("p_hp") or 20),
-             int(f.get("p_str") or 8), int(f.get("p_mag") or 0),
-             int(f.get("p_skl") or 6), int(f.get("p_spd") or 7),
-             int(f.get("p_lck") or 5), int(f.get("p_def") or 6),
-             int(f.get("p_res") or 2), f.get("p_weapon", ""),
+            "str,mag,skl,spd,lck,def,res,weapon_name,mov,movement_type,"
+            "partner,support_level,x,y,skills) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, name, f.get("p_class", ""), level, stats["hp"], stats["str"],
+             stats["mag"], stats["skl"], stats["spd"], stats["lck"],
+             stats["def"], stats["res"], f.get("p_weapon", ""),
              int(f.get("p_mov") or 5), f.get("p_movement", "foot"),
-             x, y, json.dumps(request.form.getlist("p_skills"))))
+             partner, f.get("p_support", "none"), x, y, skills))
+        # Placing a unit IS the observation. Recording it here means the
+        # averaging improves purely as a side effect of playing, with no
+        # separate bookkeeping step to forget.
+        db.record_snapshot(con(), name, level, stats,
+                           chapter_num=str(chapter_row(cid)["number"]),
+                           class_name=f.get("p_class", ""),
+                           weapon_name=f.get("p_weapon", ""), skills=skills)
+        if name not in {c["name"] for c in db.list_characters(con())}:
+            db.upsert_character(con(), name, class_name=f.get("p_class", ""),
+                                join_chapter=str(chapter_row(cid)["number"]),
+                                join_level=level,
+                                movement_type=f.get("p_movement", "foot"),
+                                mov=int(f.get("p_mov") or 5))
     con().commit()
     return grid_fragment(cid, tool=tool)
 

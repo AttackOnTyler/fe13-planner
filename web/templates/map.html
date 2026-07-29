@@ -51,6 +51,7 @@
         <button type="button" class="primary" onclick="openDlg('dlg-enemy')">Enemy…</button>
         <button type="button" class="primary" onclick="openDlg('dlg-player')">Player unit…</button>
         <span class="spacer"></span>
+        <button type="button" onclick="openDlg('dlg-roster')">Roster…</button>
         <button type="button" onclick="openDlg('dlg-terrain')">Terrain types…</button>
         <button type="button" onclick="openDlg('dlg-weapon')">Weapons…</button>
         <button type="button" onclick="openDlg('dlg-chapter')">Chapter…</button>
@@ -131,31 +132,32 @@
 
       <dialog id="dlg-player">
         <h2>Player unit</h2>
-        <div class="row"><div><label>Name</label><input name="p_name" value="Chrom"></div>
-        <div><label>Class</label><input name="p_class" value="Lord"></div>
-        <div><label>Lv</label><input name="p_level" type="number" value="1"></div></div>
-        <div class="row"><div><label>HP</label><input name="p_hp" type="number" value="20"></div>
-        <div><label>Str</label><input name="p_str" type="number" value="7"></div>
-        <div><label>Mag</label><input name="p_mag" type="number" value="0"></div>
-        <div><label>Skl</label><input name="p_skl" type="number" value="6"></div></div>
-        <div class="row"><div><label>Spd</label><input name="p_spd" type="number" value="7"></div>
-        <div><label>Lck</label><input name="p_lck" type="number" value="6"></div>
-        <div><label>Def</label><input name="p_def" type="number" value="6"></div>
-        <div><label>Res</label><input name="p_res" type="number" value="1"></div></div>
-        <div class="row"><div><label>Weapon</label>
-          <select name="p_weapon">{% for w in weapons %}<option {% if w=='Bronze Sword' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
-        <div><label>Mov</label><input name="p_mov" type="number" value="5"></div>
-        <div><label>Moves like</label>
-          <select name="p_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div></div>
-        <label>Skills</label>
-        <div class="checks">
-          {% for s in unit_skills %}<label><input type="checkbox" name="p_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
+        <div class="row">
+          <div style="flex:2"><label>Character</label>
+            <input name="p_name" list="roster" value="{{ characters[0]['name'] if characters else '' }}"
+                   placeholder="Chrom"
+                   hx-post="{{ url_for('prefill', cid=cid) }}"
+                   hx-target="#statfields" hx-include="[name='p_level']"
+                   hx-trigger="change, keyup changed delay:500ms">
+            <datalist id="roster">
+              {% for c in characters %}<option value="{{ c['name'] }}">{{ c['class_name'] }}</option>{% endfor %}
+            </datalist>
+          </div>
+          <div><label>Level</label>
+            <input name="p_level" type="number" value="1" min="1"
+                   hx-post="{{ url_for('prefill', cid=cid) }}"
+                   hx-target="#statfields" hx-include="[name='p_name']"
+                   hx-trigger="change, keyup changed delay:500ms"></div>
         </div>
+        <p class="note">Pick a character and a level; the stats below fill in from <strong>your own recorded runs</strong> at that level — exactly, or averaged from level ±1 when you have not been there yet. Type a new name to add someone to the roster.</p>
+
+        <div id="statfields">{% include "_statfields.html" %}</div>
+
         <div class="dlg-actions">
           <button type="button" class="primary" onclick="armAndClose(this,'player')">Use this brush</button>
           <button type="button" onclick="closeDlg(this)">Cancel</button>
         </div>
-        <p class="note">Skills feed the combat resolver — Sol, Luna and Pavise all fire in the enemy phase, so a unit entered without them reads as more fragile than it is.</p>
+        <p class="note">Placing the unit records this stat line, so the next chapter's prefill is better than this one's. Skills matter — Sol, Luna and Pavise all fire on the enemy phase, and a unit entered without them reads as more fragile than it is.</p>
       </dialog>
     </form>
   </div>
@@ -226,6 +228,45 @@
     </tr>
     {% endfor %}
   </table>
+</dialog>
+
+<dialog id="dlg-roster">
+  <h2>Roster</h2>
+  <p class="note">Who exists in your game, independent of any one chapter or run. Placing a unit adds them here automatically, so this fills itself as you play — edit it when you want a class or Mov corrected.</p>
+  <form method="post" action="{{ url_for('add_character', cid=cid) }}">
+    <div class="row">
+      <div style="flex:2"><label>Name</label><input name="c_name" placeholder="Frederick" required></div>
+      <div style="flex:2"><label>Class</label><input name="c_class" placeholder="Great Knight"></div>
+    </div>
+    <div class="row">
+      <div><label>Joins ch.</label><input name="c_join" placeholder="P"></div>
+      <div><label>at level</label><input name="c_level" type="number"></div>
+      <div><label>Mov</label><input name="c_mov" type="number" value="5"></div>
+      <div><label>Moves like</label>
+        <select name="c_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="dlg-actions"><button class="primary">Add / update</button>
+      <button type="button" onclick="closeDlg(this)">Close</button></div>
+  </form>
+  <table>
+    <tr><th>Character</th><th>Class</th><th>Joins</th><th class="num">Mov</th><th class="num">recorded</th><th></th></tr>
+    {% for c in characters %}
+    <tr>
+      <td>{{ c['name'] }}</td>
+      <td style="color:var(--dim)">{{ c['class_name'] }}</td>
+      <td style="color:var(--dim)">{{ c['join_chapter'] }}{% if c['join_level'] %} · Lv{{ c['join_level'] }}{% endif %}</td>
+      <td class="num">{{ c['mov'] }}</td>
+      <td class="num">{{ snapshot_counts.get(c['name'], 0) }}</td>
+      <td class="num">
+        <form method="post" action="{{ url_for('remove_character', cid=cid) }}" class="inline-del">
+          <input type="hidden" name="name" value="{{ c['name'] }}">
+          <button title="snapshots are kept — they are evidence, not config">remove</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="note"><strong>recorded</strong> is how many stat lines you have banked for that character. That number is what makes the prefill useful, and it goes up every time you place them.</p>
 </dialog>
 
 <dialog id="dlg-weapon">
