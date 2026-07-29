@@ -37,6 +37,9 @@ MIGRATIONS = [
     ("battle_units", "partner", "TEXT NOT NULL DEFAULT ''"),
     ("battle_units", "support_lv", "TEXT NOT NULL DEFAULT 'none'"),
     ("battle_units", "riding", "INTEGER NOT NULL DEFAULT 0"),
+    ("battles", "pending_unit", "TEXT NOT NULL DEFAULT ''"),
+    ("battles", "pending_x", "INTEGER"),
+    ("battles", "pending_y", "INTEGER"),
 ]
 
 
@@ -453,8 +456,27 @@ def battle_log(con: sqlite3.Connection, bid: int,
     return list(reversed(rows))
 
 
+def set_pending(con: sqlite3.Connection, bid: int, unit: str = "",
+                tile: Optional[tuple] = None) -> None:
+    """Stage (or clear) an uncommitted destination for a unit."""
+    con.execute("UPDATE battles SET pending_unit = ?, pending_x = ?, "
+                "pending_y = ? WHERE id = ?",
+                (unit, tile[0] if tile else None, tile[1] if tile else None,
+                 bid))
+    con.commit()
+
+
+def pending(con: sqlite3.Connection, bid: int):
+    """(unit, (x, y)) if a move is staged, else (None, None)."""
+    r = battle_row(con, bid)
+    if r is None or not r["pending_unit"] or r["pending_x"] is None:
+        return None, None
+    return r["pending_unit"], (r["pending_x"], r["pending_y"])
+
+
 def advance_turn(con: sqlite3.Connection, bid: int) -> None:
-    con.execute("UPDATE battles SET turn = turn + 1, phase = 'player' "
+    con.execute("UPDATE battles SET turn = turn + 1, phase = 'player', "
+                "pending_unit = '', pending_x = NULL, pending_y = NULL "
                 "WHERE id = ?", (bid,))
     con.execute("UPDATE battle_units SET moved = 0 WHERE battle_id = ?", (bid,))
     con.commit()

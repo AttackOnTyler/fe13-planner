@@ -5,6 +5,7 @@ can *change* and that the change is recorded correctly, which is the part a
 turn-by-turn tool lives or dies on.
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -105,14 +106,104 @@ def test_starting_again_abandons_the_previous_attempt():
 
 
 # -------------------------------------------------------------------- moving
-def test_a_unit_moves_and_the_new_position_persists():
+def test_a_move_is_staged_until_an_action_commits_it():
+    """Fire Emblem lets you walk somewhere, look, and back out."""
     cid = chapter()
     paint(cid, 5, 5, "player:", **CHROM)
     paint(cid, 5, 2, "enemy:", **ENEMY)
     bid = start(cid)
     client.post(f"/chapter/{cid}/play/move",
                 data={"bid": bid, "unit": "Chrom", "x": "5", "y": "7"})
-    assert state(cid, bid).players[0].pos == (5, 7)
+    assert state(cid, bid).players[0].pos == (5, 5)      # not yet
+    with webapp.app.app_context():
+        assert webapp.db.pending(webapp.con(), bid) == ("Chrom", (5, 7))
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    st = state(cid, bid)
+    assert st.players[0].pos == (5, 7)                   # committed
+    assert "Chrom" in st.moved
+    with webapp.app.app_context():
+        assert webapp.db.pending(webapp.con(), bid) == (None, None)
+
+
+def test_restaging_replans_from_the_start_rather_than_leapfrogging():
+    """Each click re-measures from where the unit stands, not the last hop."""
+    cid = chapter()
+    paint(cid, 1, 4, "player:", **CHROM)                 # Mov 5
+    paint(cid, 11, 4, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "6", "y": "4"})
+    # 11,4 is within Mov of 6,4 but not of 1,4 -- it must be refused.
+    body = client.post(f"/chapter/{cid}/play/move",
+                       data={"bid": bid, "unit": "Chrom", "x": "11", "y": "4"}
+                       ).get_data(as_text=True)
+    assert "Out of range" in body
+    with webapp.app.app_context():
+        assert webapp.db.pending(webapp.con(), bid) == ("Chrom", (6, 4))
+
+
+def test_staging_writes_nothing_to_the_log():
+    """Wandering a unit around looking at options must not fill the log."""
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    for tile in ((5, 6), (5, 7), (6, 5), (4, 5)):
+        client.post(f"/chapter/{cid}/play/move",
+                    data={"bid": bid, "unit": "Chrom",
+                          "x": str(tile[0]), "y": str(tile[1])})
+    with webapp.app.app_context():
+        moves = [r for r in webapp.db.battle_log(webapp.con(), bid)
+                 if r["verb"] == "move"]
+    assert moves == []
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    with webapp.app.app_context():
+        moves = [r for r in webapp.db.battle_log(webapp.con(), bid)
+                 if r["verb"] == "move"]
+    assert len(moves) == 1                    # one line, the committed one
+    assert "4,5" in moves[0]["detail"]
+
+
+def test_a_staged_move_can_be_cancelled():
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "5", "y": "7"})
+    client.post(f"/chapter/{cid}/play/cancel",
+                data={"bid": bid, "unit": "Chrom"})
+    with webapp.app.app_context():
+        assert webapp.db.pending(webapp.con(), bid) == (None, None)
+    st = state(cid, bid)
+    assert st.players[0].pos == (5, 5) and "Chrom" not in st.moved
+
+
+def test_selecting_another_unit_abandons_the_staged_move():
+    cid = chapter()
+    paint(cid, 5, 5, "player:", **CHROM)
+    paint(cid, 6, 5, "player:", **{**CHROM, "p_name": "Sully"})
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "5", "y": "7"})
+    client.post(f"/chapter/{cid}/play/select", data={"bid": bid, "unit": "Sully"})
+    with webapp.app.app_context():
+        assert webapp.db.pending(webapp.con(), bid) == (None, None)
+
+
+def test_attacking_commits_the_staged_move_first():
+    cid = chapter()
+    paint(cid, 5, 6, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "5", "y": "3"})
+    client.post(f"/chapter/{cid}/play/attack",
+                data={"bid": bid, "unit": "Chrom", "target": "Barb"})
+    st = state(cid, bid)
+    assert st.players[0].pos == (5, 3)
+    assert st.enemies[0].pair.lead.hp < 25
 
 
 def test_moving_out_of_range_is_refused():
@@ -280,11 +371,15 @@ def test_the_outlook_recomputes_as_a_unit_moves():
                                      webapp.cfg(), trials=200)
     client.post(f"/chapter/{cid}/play/move",
                 data={"bid": bid, "unit": "Chrom", "x": "6", "y": "6"})
-    with webapp.app.app_context():
-        near = fbattle.forecast_phase(webapp.battle_state(cid, bid), grid,
-                                      webapp.cfg(), trials=200)
+    # The readout has to reflect the tile being CONSIDERED -- seeing its
+    # danger before committing is the whole point of staging the move.
+    body = client.post(f"/chapter/{cid}/play/select",
+                       data={"bid": bid, "unit": "Chrom"}).get_data(as_text=True)
     assert far["Chrom"].attackers == 0
-    assert near["Chrom"].attackers >= 1        # walked into the danger zone
+    assert "Measured from <strong>6,6</strong>" in body
+    attackers = int(re.search(
+        r"<td>Chrom</td>\s*<td class=\"num\"[^>]*>(\d+)</td>", body).group(1))
+    assert attackers >= 1                      # would walk into the danger zone
 
 
 def test_the_play_page_renders_without_a_battle():

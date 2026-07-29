@@ -213,7 +213,8 @@ def test_an_equipped_item_overrides_the_map_editors_weapon():
 
 
 # -------------------------------------------------------- pair and separate
-def test_pairing_during_a_battle_takes_one_body_off_the_board():
+def test_the_unit_that_moves_is_the_one_that_rides():
+    """Chrom walks over to Frederick and climbs in: Frederick keeps the tile."""
     cid = chapter()
     paint(cid, 5, 5, "player:", **{**UNIT, "p_name": "Chrom"})
     paint(cid, 5, 6, "player:", **{**UNIT, "p_name": "Frederick",
@@ -221,14 +222,28 @@ def test_pairing_during_a_battle_takes_one_body_off_the_board():
                                    "p_def": "13"})
     paint(cid, 1, 1, "enemy:", **ENEMY)
     bid = start(cid)
-    before = state(cid, bid).players[0].pair.lead.def_
+    # Chrom is a Lord, and a Lord riding along grants Spd/Lck -- not Def.
+    # Asserting Def here would pass only by accident of the class table.
+    before = next(p for p in state(cid, bid).players
+                  if p.name == "Frederick").pair.lead.spd
     client.post(f"/chapter/{cid}/play/pair",
                 data={"bid": bid, "unit": "Chrom", "ally": "Frederick",
                       "level": "none"})
     st = state(cid, bid)
-    assert [p.name for p in st.players] == ["Chrom"]
-    assert st.players[0].pair.support.name == "Frederick"
-    assert st.players[0].pair.lead.def_ > before      # Pair Up applied
+    assert [p.name for p in st.players] == ["Frederick"]
+    assert st.players[0].pair.support.name == "Chrom"
+    assert st.players[0].pos == (5, 6)               # the stayer keeps the tile
+    assert st.players[0].pair.lead.spd == before + 3  # Lord gives +3 Spd
+    # Only the mover spent its turn; the carrier can still act. Checked on the
+    # stored rows, because a rider is off the board and so is not in
+    # state.players at all -- which is the point of `riding`.
+    with webapp.app.app_context():
+        flags = {u["name"]: (u["moved"], u["riding"])
+                 for u in feawdb.battle_units(con(), bid)
+                 if u["side"] == "player"}
+    assert flags["Chrom"] == (1, 1)              # spent, and carried
+    assert flags["Frederick"] == (0, 0)          # still has its turn
+    assert "Frederick" not in st.moved
 
 
 def test_a_battle_pairing_survives_a_state_reload():
@@ -242,8 +257,9 @@ def test_a_battle_pairing_survives_a_state_reload():
                 data={"bid": bid, "unit": "Chrom", "ally": "Sully"})
     for _ in range(2):                                # reload twice
         st = state(cid, bid)
+    assert [p.name for p in st.players] == ["Sully"]
     assert st.players[0].pair.support is not None
-    assert st.players[0].pair.support.name == "Sully"
+    assert st.players[0].pair.support.name == "Chrom"
 
 
 def test_pairing_needs_them_adjacent():
@@ -269,10 +285,10 @@ def test_separating_puts_the_partner_back_on_the_board():
                 data={"bid": bid, "unit": "Chrom", "ally": "Sully"})
     assert len(state(cid, bid).players) == 1
     client.post(f"/chapter/{cid}/play/separate",
-                data={"bid": bid, "unit": "Chrom"})
+                data={"bid": bid, "unit": "Sully"})
     st = state(cid, bid)
     assert sorted(p.name for p in st.players) == ["Chrom", "Sully"]
-    assert st.players[0].pair.support is None
+    assert all(p.pair.support is None for p in st.players)
 
 
 def test_separating_strips_the_pair_up_bonus():
@@ -284,15 +300,16 @@ def test_separating_strips_the_pair_up_bonus():
                                    "p_def": "13"})
     paint(cid, 1, 1, "enemy:", **ENEMY)
     bid = start(cid)
-    solo = state(cid, bid).players[0].pair.lead.def_
+    solo = next(p for p in state(cid, bid).players
+                if p.name == "Frederick").pair.lead.spd
     client.post(f"/chapter/{cid}/play/pair",
                 data={"bid": bid, "unit": "Chrom", "ally": "Frederick"})
-    paired = state(cid, bid).players[0].pair.lead.def_
+    paired = state(cid, bid).players[0].pair.lead.spd
     client.post(f"/chapter/{cid}/play/separate",
-                data={"bid": bid, "unit": "Chrom"})
-    after = next(p for p in state(cid, bid).players if p.name == "Chrom")
+                data={"bid": bid, "unit": "Frederick"})
+    after = next(p for p in state(cid, bid).players if p.name == "Frederick")
     assert paired > solo
-    assert after.pair.lead.def_ == solo          # exactly back, no drift
+    assert after.pair.lead.spd == solo          # exactly back, no drift
 
 
 def test_separating_with_nowhere_to_stand_is_refused():
@@ -303,7 +320,7 @@ def test_separating_with_nowhere_to_stand_is_refused():
     paint(cid, 0, 1, "terrain:wall")
     bid = start(cid)
     client.post(f"/chapter/{cid}/play/pair",
-                data={"bid": bid, "unit": "Chrom", "ally": "Sully"})
+                data={"bid": bid, "unit": "Sully", "ally": "Chrom"})
     # (0,0) corner: (1,0) and (0,1) are the only neighbours, both blocked.
     paint(cid, 1, 0, "terrain:wall")
     body = client.post(f"/chapter/{cid}/play/separate",

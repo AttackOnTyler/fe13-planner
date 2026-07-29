@@ -10,14 +10,14 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 214 passed
+uv run pytest                        # 219 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
-uv run python tests/test_play.py     # 18/18  moving, attacking, enemy phase, battle
+uv run python tests/test_play.py     # 23/23  staged moves, attacking, enemy phase, battle
 uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill
 uv run python tests/test_items.py    # 23/23  items, packs, convoy, trading, pair/separate
 
@@ -105,7 +105,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 214 tests
+tests/             one file per layer, 219 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -217,6 +217,30 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## Staged moves, and pair-up in the right direction (v9)
+
+Three corrections from playing it, all of them things the tool got wrong
+rather than things it lacked.
+
+**A move is staged, not applied.** Clicking a lit tile parks a destination on
+the battle row; nothing reaches the board until you pick an action. Before
+this, each click *moved* the unit and then recomputed reachability from the
+new tile, so a Mov 5 unit could walk the length of the map one hop at a time
+and every hop went into the log. Now reachability is always measured from
+where the unit actually stands, so a second click re-plans instead of
+leapfrogging, and the log records one line when you commit.
+
+**The outlook reads from the tile you are considering**, not the one you are
+standing on. Seeing what an enemy phase does to a tile *before* committing to
+it is the entire reason for staging the move.
+
+**Pair Up went the wrong way.** Walking Chrom over to Robin and pairing made
+Chrom the lead and Robin the passenger, and spent Robin's turn. It is the
+unit that MOVES that climbs in: Chrom disappears, Robin keeps the tile and
+carries him, and only Chrom's turn is spent. `riding` is why a carried unit is
+not in `state.players` at all -- it is off the board, which is also why its
+turn flag lives on the row rather than in `BattleState.moved`.
 
 ## Items, the convoy and trading (v8)
 

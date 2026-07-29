@@ -223,6 +223,14 @@ CREATE TABLE IF NOT EXISTS battles (
     phase       TEXT NOT NULL DEFAULT 'player',   -- player|enemy
     status      TEXT NOT NULL DEFAULT 'active',   -- active|cleared|lost
     seed        INTEGER NOT NULL DEFAULT 1,
+    -- A staged, uncommitted move. Fire Emblem lets you walk a unit to a tile,
+    -- look at what it could do from there, and back out -- the turn is only
+    -- spent when you pick an action. Storing the destination rather than
+    -- applying it is what makes that possible, and it keeps the log free of
+    -- the dozen tiles you considered and rejected.
+    pending_unit TEXT NOT NULL DEFAULT '',
+    pending_x   INTEGER,
+    pending_y   INTEGER,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

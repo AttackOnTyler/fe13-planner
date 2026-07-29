@@ -67,8 +67,9 @@
           <span class="hpbar {{ 'ally' if c.player else 'foe' }}"
                 style="width: {{ ((c.hp / c.hp_max) * 100)|round|int if c.hp_max else 0 }}%"></span>
           {% endif %}
-          {% if c.player %}<span class="glyph player {{ 'spent' if c.moved }}">{{ c.glyph }}</span>
+          {% if c.player %}<span class="glyph player {{ 'spent' if c.moved }}{{ ' origin' if c.origin }}">{{ c.glyph }}</span>
           {% elif c.enemy %}<span class="glyph enemy">{{ c.glyph }}</span>
+          {% elif c.ghost %}<span class="glyph ghost">{{ c.ghost[:2]|upper }}</span>
           {% elif c.reach %}<span class="reachdot"></span>
           {% elif c.threat %}<span class="glyph" style="color:#8a94a8">{{ c.threat }}</span>
           {% endif %}
@@ -88,6 +89,18 @@
   <div class="playside">
     {% if selected %}
     <h2>{{ selected }}</h2>
+    {% if staged_tile %}
+    <p class="note staged"><span class="pill warn">move staged</span>
+      Standing at <strong>{{ staged_tile[0] }},{{ staged_tile[1] }}</strong> — nothing is committed yet.
+      Pick an action below to spend the turn, click another lit tile to go somewhere else, or cancel.</p>
+    <form hx-post="{{ url_for('play_cancel', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <button>Cancel move</button>
+    </form>
+    {% elif selected in state.moved %}
+    <p class="note"><span class="pill">done</span> This unit has already acted this turn.</p>
+    {% endif %}
     {% if targets %}
     <p class="eyebrow">In reach</p>
     {% for t in targets %}
@@ -112,7 +125,7 @@
     </form>
     <p class="note">Separating puts {{ paired }} on a free adjacent tile and strips the Pair Up bonuses — a second body on the board, at the cost of the lead's stats. Watch the table below.</p>
     {% elif neighbours %}
-    <p class="eyebrow">Pair up with</p>
+    <p class="eyebrow">Ride with</p>
     {% for n in neighbours %}
     <form hx-post="{{ url_for('play_pair', cid=cid) }}" hx-target="#play" class="inline-del">
       <input type="hidden" name="bid" value="{{ bid }}">
@@ -122,9 +135,10 @@
       <select name="level" style="width:auto">
         {% for lv in ['none','C','B','A','S'] %}<option>{{ lv }}</option>{% endfor %}
       </select>
-      <button>Pair</button>
+      <button>Join {{ n }}</button>
     </form>
     {% endfor %}
+    <p class="note">{{ selected }} walks over and climbs in — <strong>{{ selected }}</strong> leaves the board and <strong>{{ neighbours[0] }}</strong> stays, carrying them. The unit that moves is the one that rides; the one standing still keeps the tile and its turn.</p>
     {% endif %}
 
     <p class="eyebrow" style="margin-top:14px">Pack ({{ pack|length }})</p>
@@ -193,7 +207,7 @@
       </tr>
       {% endfor %}
     </table>
-    <p class="note">Recomputed after every move. A player phase is finished when you are happy with this table — that is the whole game on Lunatic.</p>
+    <p class="note">{% if staged_tile %}Measured from <strong>{{ staged_tile[0] }},{{ staged_tile[1] }}</strong> — the tile you are considering, not where the unit is standing. {% endif %}A player phase is finished when you are happy with this table; that is the whole game on Lunatic.</p>
     {% else %}
     <p class="note">Nothing can reach anyone right now.</p>
     {% endif %}

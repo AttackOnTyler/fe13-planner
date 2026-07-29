@@ -772,43 +772,62 @@ def play_fragment(cid, bid, selected=None, message=""):
 
     moves, targets = {}, []
     me = next((p for p in state.living_players() if p.name == selected), None)
+    staged_unit, staged_tile = db.pending(con(), bid)
+    # Where the unit WOULD be. Everything it could do -- what it can hit, who
+    # it can pair with, who it can trade with -- is judged from there, while
+    # reachability stays measured from where it actually stands so a second
+    # click re-plans instead of leapfrogging.
+    here = staged_tile if (me is not None and staged_unit == me.name) else \
+        (me.pos if me is not None else None)
+
     if me is not None and me.name not in state.moved:
-        setup = next((r for r in con().execute(
-            "SELECT name, mov, movement_type FROM chapter_players "
-            "WHERE chapter_id=? AND name=?", (cid, me.name))), None)
-        moves = fbattle.legal_moves(
-            me, grid, state.living_players(), state.living_enemies(),
-            mov=(setup["mov"] if setup else 5) or 5,
-            movement_type=(setup["movement_type"] if setup else "foot") or "foot")
-    if me is not None:
-        targets = [state.living_enemies()[i].label for i in
-                   fbattle.attackable_from(me.pos, me.pair.lead.weapon,
-                                           state.living_enemies(), grid)]
+        mov, mtype = _movement(cid, me.name)
+        moves = fbattle.legal_moves(me, grid, state.living_players(),
+                                    state.living_enemies(), mov=mov,
+                                    movement_type=mtype)
 
     neighbours, pack, paired = [], [], None
     if me is not None:
+        targets = [state.living_enemies()[i].label for i in
+                   fbattle.attackable_from(here, me.pair.lead.weapon,
+                                           state.living_enemies(), grid)]
         neighbours = [p.name for p in state.living_players()
-                      if p is not me and fbattle.adjacent(me.pos, p.pos)]
+                      if p is not me and fbattle.adjacent(here, p.pos)
+                      and p.pair.support is None]
         pack = db.inventory(con(), me.name)
         paired = me.pair.support.name if me.pair.support else None
 
-    outlook = fbattle.forecast_phase(state, grid, cfg(), battle_policy(),
+    # The outlook answers "if I end my phase like this", so it has to use the
+    # STAGED position -- seeing the danger of a tile before committing to it
+    # is the entire reason for staging the move in the first place.
+    look = state
+    if me is not None and staged_tile and staged_unit == me.name:
+        look = copy.copy(state)
+        look.players = [copy.deepcopy(p) for p in state.players]
+        for p in look.players:
+            if p.name == me.name:
+                p.pos = staged_tile
+                fbattle.apply_terrain(p.pair, staged_tile, grid)
+    outlook = fbattle.forecast_phase(look, grid, cfg(), battle_policy(),
                                      trials=400, seed=row["seed"])
     return render_template(
         "_play.html", cid=cid, bid=bid, state=state, row=row,
-        rows=play_cells(cid, state, grid, moves, selected),
+        rows=play_cells(cid, state, grid, moves, selected,
+                        staged=(staged_unit, staged_tile)),
         selected=selected, moves=moves, targets=targets, outlook=outlook,
+        staged_tile=staged_tile if staged_unit == selected else None,
         neighbours=neighbours, pack=pack, paired=paired,
         convoy=db.inventory(con(), db.CONVOY),
         log=db.battle_log(con(), bid, limit=40), message=message,
         outcome=state.outcome())
 
 
-def play_cells(cid, state, grid, moves, selected):
+def play_cells(cid, state, grid, moves, selected, staged=(None, None)):
     """Grid cells for the battle board -- live positions, not the setup."""
     danger = threat.danger_map(state.living_enemies(), grid)
     epos = {e.pos: e for e in state.living_enemies()}
     ppos = {p.pos: p for p in state.living_players()}
+    staged_unit, staged_tile = staged
     glyphs = short_labels([p.name for p in state.players]
                           + [e.label for e in state.enemies])
     rows = []
@@ -830,6 +849,10 @@ def play_cells(cid, state, grid, moves, selected):
                 "moved": bool(unit and unit.name in state.moved),
                 "selected": bool(unit and unit.name == selected),
                 "reach": t in moves,
+                # Where the selected unit would end up, drawn as a ghost so
+                # the real position stays visible until the move is committed.
+                "ghost": staged_unit if t == staged_tile and staged_tile else None,
+                "origin": bool(unit and staged_unit == unit.name and staged_tile),
                 "impassable": terr.cost_for("foot") >= threat.IMPASSABLE,
             })
         rows.append(row)
@@ -864,11 +887,47 @@ def play_fragment_or_empty(cid, message):
 @app.route("/chapter/<int:cid>/play/select", methods=["POST"])
 def play_select(cid):
     bid = int(request.form["bid"])
-    return play_fragment(cid, bid, selected=request.form.get("unit"))
+    unit = request.form.get("unit")
+    staged, _ = db.pending(con(), bid)
+    if staged and staged != unit:
+        db.set_pending(con(), bid)      # picking someone else abandons it
+    return play_fragment(cid, bid, selected=unit)
+
+
+def _movement(cid, name):
+    r = con().execute("SELECT mov, movement_type FROM chapter_players "
+                      "WHERE chapter_id=? AND name=?", (cid, name)).fetchone()
+    return ((r["mov"] if r else 5) or 5,
+            (r["movement_type"] if r else "foot") or "foot")
+
+
+def commit_move(cid, bid, state, name):
+    """Apply the staged destination, if this unit has one. Returns an event.
+
+    Called by every action that spends a turn. Movement is only written to the
+    board here, which is what lets you wander a unit around looking at options
+    without the log filling up with tiles you rejected.
+    """
+    staged, tile = db.pending(con(), bid)
+    if staged != name or tile is None:
+        return None
+    me = next((p for p in state.living_players() if p.name == name), None)
+    if me is None or me.pos == tile:
+        db.set_pending(con(), bid)
+        return None
+    ev = fbattle.move_unit(me, tile, load_grid(cid), state.turn)
+    db.set_pending(con(), bid)
+    return ev
 
 
 @app.route("/chapter/<int:cid>/play/move", methods=["POST"])
 def play_move(cid):
+    """Stage a destination. Does NOT spend the turn and does NOT log.
+
+    Reachability is always measured from where the unit actually stands, so
+    clicking a second tile re-plans from the start rather than letting it
+    leapfrog its Mov across the map one hop at a time.
+    """
     bid = int(request.form["bid"])
     name = request.form.get("unit", "")
     tile = (int(request.form["x"]), int(request.form["y"]))
@@ -878,22 +937,23 @@ def play_move(cid):
     if me is None or name in state.moved:
         return play_fragment(cid, bid, message="That unit has already acted.")
 
-    setup = con().execute("SELECT mov, movement_type FROM chapter_players "
-                          "WHERE chapter_id=? AND name=?", (cid, name)).fetchone()
+    mov, mtype = _movement(cid, name)
     legal = fbattle.legal_moves(me, grid, state.living_players(),
-                                state.living_enemies(),
-                                mov=(setup["mov"] if setup else 5) or 5,
-                                movement_type=(setup["movement_type"]
-                                               if setup else "foot") or "foot")
+                                state.living_enemies(), mov=mov,
+                                movement_type=mtype)
     if tile not in legal:
         return play_fragment(cid, bid, selected=name,
                              message="Out of range for this unit.")
-    ev = fbattle.move_unit(me, tile, grid, state.turn)
-    persist_state(bid, state)
-    db.log_events(con(), bid, [(state.phase, state.turn, ev.actor, ev.verb,
-                                ev.detail)])
-    con().commit()
+    db.set_pending(con(), bid, name, tile)
     return play_fragment(cid, bid, selected=name)
+
+
+@app.route("/chapter/<int:cid>/play/cancel", methods=["POST"])
+def play_cancel(cid):
+    bid = int(request.form["bid"])
+    db.set_pending(con(), bid)
+    return play_fragment(cid, bid, selected=request.form.get("unit") or None,
+                         message="Move cancelled.")
 
 
 @app.route("/chapter/<int:cid>/play/attack", methods=["POST"])
@@ -909,6 +969,7 @@ def play_attack(cid):
     if me is None or foe is None:
         return play_fragment(cid, bid, message="Nothing to attack.")
 
+    moved = commit_move(cid, bid, state, name)
     rng_band = max(1, threat.manhattan(me.pos, foe.pos))
     fbattle.apply_terrain(me.pair, me.pos, grid)
     fbattle.apply_terrain(foe.pair, foe.pos, grid)
@@ -919,6 +980,8 @@ def play_attack(cid):
                                     fbattle.PLAYER, rng_band)
     state.moved.add(name)
     persist_state(bid, state)
+    if moved:
+        events.insert(0, moved)
     db.log_events(con(), bid, [(fbattle.PLAYER, e.turn, e.actor, e.verb, e.detail)
                                for e in events])
     con().commit()
@@ -928,35 +991,51 @@ def play_attack(cid):
 
 @app.route("/chapter/<int:cid>/play/pair", methods=["POST"])
 def play_pair(cid):
-    """Step into an adjacent ally. Two bodies become one."""
+    """Step into an adjacent ally and ride along.
+
+    The unit taking the action is the one that MOVES, so it is the one that
+    disappears -- Chrom walks over to Robin and climbs in; Robin stays on the
+    board carrying Chrom. This was backwards: it made the mover the lead and
+    the stationary ally the passenger, which is the opposite of what walking
+    into someone means, and it spent the wrong unit's turn.
+    """
     bid = int(request.form["bid"])
     name, ally_name = request.form.get("unit", ""), request.form.get("ally", "")
     state = battle_state(cid, bid)
+    moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     ally = next((p for p in state.living_players() if p.name == ally_name), None)
     grid = load_grid(cid)
-    if me is None or ally is None or not fbattle.can_pair(me, ally, grid):
+    if me is None or ally is None or not fbattle.can_pair(ally, me, grid):
         return play_fragment(cid, bid, selected=name,
                              message="They have to be standing next to each "
                                      "other, and neither already paired.")
     level = request.form.get("level", "none")
-    ev = fbattle.pair_up(me, ally, level, state.turn)
+    # ally leads, `me` rides.
+    ev = fbattle.pair_up(ally, me, level, state.turn)
     c = con()
     # `riding`, not `alive = 0`: a carried unit is off the board and perfectly
     # well, and conflating the two would make a pair look like a casualty.
     c.execute("UPDATE battle_units SET riding = 1, moved = 1 "
-              "WHERE battle_id = ? AND side='player' AND name = ?",
-              (bid, ally_name))
+              "WHERE battle_id = ? AND side='player' AND name = ?", (bid, name))
     c.execute("UPDATE battle_units SET partner = ?, support_lv = ? "
               "WHERE battle_id = ? AND side='player' AND name = ?",
-              (ally_name, level, bid, name))
+              (name, level, bid, ally_name))
     state.moved.add(name)
-    state.players = [p for p in state.players if p.name != ally_name]
+    state.players = [p for p in state.players if p.name != name]
     persist_state(bid, state)
-    db.log_events(con(), bid, [(fbattle.PLAYER, ev.turn, ev.actor, ev.verb,
-                                ev.detail)])
-    con().commit()
-    return play_fragment(cid, bid, message=f"{name} is carrying {ally_name}.")
+    events = [(fbattle.PLAYER, ev.turn, moved.actor, moved.verb, moved.detail)] \
+        if moved else []
+    events.append((fbattle.PLAYER, state.turn, name, "pair",
+                   f"rides with {ally_name}"))
+    db.log_events(c, bid, events)
+    c.commit()
+    still = ally_name not in state.moved
+    return play_fragment(cid, bid, selected=ally_name,
+                         message=f"{ally_name} is now carrying {name}. "
+                                 + (f"{ally_name} has not acted yet."
+                                    if still else
+                                    f"{ally_name} had already acted this turn."))
 
 
 @app.route("/chapter/<int:cid>/play/separate", methods=["POST"])
@@ -966,6 +1045,7 @@ def play_separate(cid):
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
     grid = load_grid(cid)
+    moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     if me is None or me.pair.support is None:
         return play_fragment(cid, bid, message="That unit is not paired.")
@@ -984,8 +1064,9 @@ def play_separate(cid):
               "WHERE battle_id = ? AND side='player' AND name = ?", (bid, name))
     state.moved.add(name)
     persist_state(bid, state)
-    db.log_events(con(), bid, [(fbattle.PLAYER, ev.turn, ev.actor, ev.verb,
-                                ev.detail)])
+    events = [(fbattle.PLAYER, ev.turn, moved.actor, moved.verb, moved.detail)]         if moved else []
+    events.append((fbattle.PLAYER, ev.turn, ev.actor, ev.verb, ev.detail))
+    db.log_events(con(), bid, events)
     con().commit()
     return play_fragment(cid, bid,
                          message=f"{support.name} steps out at "
@@ -998,6 +1079,14 @@ def play_trade(cid):
     bid = int(request.form["bid"])
     name, to = request.form.get("unit", ""), request.form.get("to", "")
     state = battle_state(cid, bid)
+    # Trading does not end the turn, but it does happen from wherever the unit
+    # is standing -- so the staged move is applied before adjacency is judged.
+    moved = commit_move(cid, bid, state, name)
+    if moved:
+        persist_state(bid, state)
+        db.log_events(con(), bid, [(fbattle.PLAYER, moved.turn, moved.actor,
+                                    moved.verb, moved.detail)])
+        con().commit()
     me = next((p for p in state.living_players() if p.name == name), None)
     if me is None:
         return play_fragment(cid, bid, message="No such unit.")
@@ -1026,6 +1115,7 @@ def play_use(cid):
     bid = int(request.form["bid"])
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
+    moved = commit_move(cid, bid, state, name)
     me = next((p for p in state.living_players() if p.name == name), None)
     row = con().execute(
         "SELECT i.*, t.heal FROM inventories i LEFT JOIN items t "
@@ -1039,8 +1129,11 @@ def play_use(cid):
     db.consume_use(con(), row["id"])
     state.moved.add(name)
     persist_state(bid, state)
-    db.log_events(con(), bid, [(fbattle.PLAYER, state.turn, name, "use",
-                                f"{row['item_name']} for {healed}")])
+    events = [(fbattle.PLAYER, state.turn, moved.actor, moved.verb,
+               moved.detail)] if moved else []
+    events.append((fbattle.PLAYER, state.turn, name, "use",
+                   f"{row['item_name']} for {healed}"))
+    db.log_events(con(), bid, events)
     con().commit()
     return play_fragment(cid, bid,
                          message=f"{name} recovers {healed} HP.")
@@ -1051,9 +1144,14 @@ def play_wait(cid):
     bid = int(request.form["bid"])
     name = request.form.get("unit", "")
     state = battle_state(cid, bid)
+    events = []
+    ev = commit_move(cid, bid, state, name)
+    if ev:
+        events.append((state.phase, state.turn, ev.actor, ev.verb, ev.detail))
+    events.append((state.phase, state.turn, name, "wait", ""))
     state.moved.add(name)
     persist_state(bid, state)
-    db.log_events(con(), bid, [(state.phase, state.turn, name, "wait", "")])
+    db.log_events(con(), bid, events)
     con().commit()
     return play_fragment(cid, bid)
 

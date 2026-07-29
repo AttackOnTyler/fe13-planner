@@ -241,6 +241,15 @@ button[disabled]:hover { background: #1d2634; border-color: #2f3b4f; }
 .hpbar.ally { background: #4fa981; }
 .hpbar.foe  { background: #cf5a4c; }
 .glyph.spent { opacity: .45; }
+/* A staged move: the unit stays drawn where it really is (dimmed), and a
+   ghost shows where it would end up. Committing is what moves it. */
+.glyph.origin { opacity: .35; }
+.glyph.ghost {
+  color: #cfe6ff; opacity: .75;
+  text-shadow: 0 0 6px #0b0e14;
+  outline: 1px dashed var(--steel); outline-offset: -3px;
+}
+.note.staged { border-left: 2px solid var(--warn); padding-left: 9px; }
 
 .battlelog {
   max-height: 260px; overflow-y: auto; font-family: var(--mono);
