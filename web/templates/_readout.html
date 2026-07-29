@@ -35,6 +35,12 @@
 {% else %}
 <p class="note"><span class="pill ok">robust</span> Every disputed AI rule produces the same assignments here, so the plan does not hinge on our uncertainty about targeting.</p>
 {% endif %}
+{% if not rules.lunatic_plus %}
+<p class="note">Checked against three disputed rules rather than four: the Luna+ scouting question needs an enemy that can draw Luna+, and on {{ rules.difficulty }} none can.</p>
+{% endif %}
+{% if stale_skills %}
+<p class="note"><span class="pill bad">stale skills</span> Enemies on this map still carry <strong>{{ stale_skills|join(', ') }}</strong>, which only exist on Lunatic+ — the run is set to {{ rules.difficulty }}. They were entered under a different ruleset and are <em>still being resolved in combat</em>, so every number above describes a harder game than the one you are playing. Switching difficulty does not rewrite units you already placed; clear these on the enemies themselves.</p>
+{% endif %}
 
 <h2>Position</h2>
 <p class="note">key <code>{{ position.bucket_hash() }}</code><br>{{ history.summary() }}</p>

@@ -159,11 +159,17 @@ CREATE TABLE IF NOT EXISTS renown_rewards (
 -- =========================================================
 -- RUN STATE
 -- =========================================================
+-- The ruleset lives here, not on `chapters`: difficulty is a property of a
+-- playthrough. difficulty is one of normal|hard|lunatic|lunatic+ and decides
+-- whether enemies draw Lunatic+ skills at all; mode is classic|casual.
+-- dlc_owned changes what is available (classes, items, grinding maps), not how
+-- an engagement resolves -- it is an input to the routing layer.
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
     difficulty  TEXT NOT NULL DEFAULT 'lunatic+',
     mode        TEXT NOT NULL DEFAULT 'classic',
+    dlc_owned   INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     gold        INTEGER NOT NULL DEFAULT 0,
     renown      INTEGER NOT NULL DEFAULT 0

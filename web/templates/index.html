@@ -21,6 +21,22 @@
     </select>
   </form>
   {% endif %}
+  {% if chapter %}
+  <form method="post" action="/run" class="ruleset" onchange="this.submit()">
+    <input type="hidden" name="cid" value="{{ cid }}">
+    <select name="difficulty" title="difficulty of this playthrough">
+      {% for d in difficulties %}
+      <option value="{{ d }}" {% if d == rules.difficulty %}selected{% endif %}>{{ d }}</option>
+      {% endfor %}
+    </select>
+    <select name="mode" title="Classic loses units permanently">
+      {% for m in modes %}
+      <option value="{{ m }}" {% if m == rules.mode %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+    </select>
+    <label class="inline"><input type="checkbox" name="dlc_owned" {% if rules.dlc_owned %}checked{% endif %}> DLC</label>
+  </form>
+  {% endif %}
   <span class="spacer"></span>
   {% if chapter %}<span class="meta">{{ chapter['width'] }}×{{ chapter['height'] }} · {{ chapter['deploy_slots'] }} slots · {{ chapter['objective'] }}</span>{% endif %}
 </header>
@@ -84,10 +100,17 @@
           <select name="e_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div>
         <div><label>AI</label>
           <select name="e_ai">{% for m in ai_modes %}<option>{{ m }}</option>{% endfor %}</select></div></div>
+        {% if rules.lunatic_plus %}
         <label>Lunatic+ draw (pick the two it rolled)</label>
+        {% else %}
+        <label>Enemy skills <span style="color:var(--dim)">(fixed — no draw on {{ rules.difficulty }})</span></label>
+        {% endif %}
         <div class="checks">
-          {% for s in lplus %}<label><input type="checkbox" name="e_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
+          {% for s in enemy_skills %}<label><input type="checkbox" name="e_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
         </div>
+        {% if not rules.lunatic_plus %}
+        <p class="note">Generic enemies usually have none; bosses carry one or two. These are entered once per enemy and stay put — nothing is redrawn on reset.</p>
+        {% endif %}
         <button type="button" style="margin-top:9px" onclick="pick(null,'enemy:')">Place enemies</button>
       </fieldset>
 
@@ -142,7 +165,9 @@
       <label>AI assumptions <span style="color:var(--dim)">(disputed — see README)</span></label>
       <div class="checks">
         <label><input type="checkbox" name="avoid_counters"> avoids counters</label>
+        {% if rules.lunatic_plus %}
         <label><input type="checkbox" name="scouts_luna"> scouts w/ Luna+</label>
+        {% endif %}
         <label><input type="checkbox" name="reads_pairup"> reads pair-up</label>
         <label><select name="damage_metric"><option value="percent">% damage</option><option value="absolute">raw damage</option></select></label>
       </div>

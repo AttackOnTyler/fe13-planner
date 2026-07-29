@@ -230,6 +230,142 @@ def test_history_is_keyed_to_the_position_not_the_chapter():
     assert "1 attempts" in body
 
 
+# ---------------------------------------------------------------- ruleset
+def set_rules(cid, **kw):
+    data = {"cid": str(cid), "difficulty": "lunatic+", "mode": "classic"}
+    data.update(kw)
+    r = client.post("/run", data=data)
+    assert r.status_code == 302
+    return r
+
+
+def test_ruleset_defaults_to_lunatic_plus_classic():
+    with webapp.app.app_context():
+        rules = webapp.db.load_ruleset(webapp.con())
+    assert rules.difficulty == "lunatic+" and rules.mode == "classic"
+    assert rules.dlc_owned is False
+    assert rules.lunatic_plus and rules.skills_drawn_per_enemy == 2
+
+
+def test_ruleset_survives_the_round_trip():
+    cid = make_chapter()
+    try:
+        set_rules(cid, difficulty="lunatic", mode="casual", dlc_owned="on")
+        with webapp.app.app_context():
+            rules = webapp.db.load_ruleset(webapp.con())
+        assert rules.difficulty == "lunatic"
+        assert rules.mode == "casual"
+        assert rules.dlc_owned is True
+    finally:
+        set_rules(cid)
+
+
+def test_a_bogus_difficulty_falls_back_rather_than_storing_junk():
+    cid = make_chapter()
+    set_rules(cid, difficulty="impossible")
+    with webapp.app.app_context():
+        assert webapp.db.load_ruleset(webapp.con()).difficulty == "lunatic+"
+
+
+def test_the_lunatic_plus_draw_is_replaced_by_fixed_skills_off_lunatic_plus():
+    """On plain Lunatic the editor must not offer skills the game never rolls."""
+    cid = make_chapter()
+    try:
+        set_rules(cid, difficulty="lunatic")
+        body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+        assert "Lunatic+ draw" not in body
+        assert "fixed — no draw on lunatic" in body
+        # The L+ pool is gone; the fixed pool (boss procs) is offered instead.
+        assert 'value="Vantage+"' not in body
+        assert 'value="Luna"' in body
+        # Miracle is excluded: the resolver does not implement it, and
+        # offering it would produce numbers that silently ignore it.
+        assert 'value="Miracle"' not in body
+    finally:
+        set_rules(cid)
+
+
+def test_lunatic_plus_still_offers_the_two_skill_draw():
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "Lunatic+ draw" in body
+    assert 'value="Vantage+"' in body and 'value="Hawkeye"' in body
+
+
+def test_the_luna_plus_robustness_switch_disappears_without_lunatic_plus():
+    """A rule no enemy can trigger is not a question this run can answer."""
+    cid = make_chapter()
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    paint(cid, 5, 5, "player:", **PLAYER)
+    try:
+        set_rules(cid, difficulty="lunatic")
+        page = client.get(f"/chapter/{cid}").get_data(as_text=True)
+        assert "scouts w/ Luna+" not in page
+        body = client.post(f"/chapter/{cid}/analysis",
+                           data={"turn": "1", "trials": "200"}).get_data(as_text=True)
+        assert "scouts with Luna+" not in body
+        assert "three disputed rules rather than four" in body
+    finally:
+        set_rules(cid)
+    page = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "scouts w/ Luna+" in page
+
+
+def test_no_skills_are_drawn_outside_lunatic_plus():
+    """The reroll space collapses; it does not quietly keep drawing two."""
+    from feaw.entities import Ruleset
+    with webapp.app.app_context():
+        c = webapp.con()
+        plus = webapp.db.roll_enemy_skills(c, [1, 2], seed=3,
+                                           ruleset=Ruleset("lunatic+"))
+        plain = webapp.db.roll_enemy_skills(c, [1, 2], seed=3,
+                                            ruleset=Ruleset("lunatic"))
+    assert all(len(v) == 2 for v in plus.values())
+    assert plain == {1: [], 2: []}
+
+
+def test_lunatic_plus_skills_left_over_from_a_ruleset_switch_are_flagged():
+    """Switching difficulty must not silently resolve skills the run can't roll."""
+    from werkzeug.datastructures import MultiDict
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/paint", data=MultiDict(
+        [("x", "5"), ("y", "2"), ("tool", "enemy:"),
+         *ENEMY.items(), ("e_skills", "Vantage+"), ("e_skills", "Counter")]))
+    paint(cid, 5, 5, "player:", **PLAYER)
+
+    body = client.post(f"/chapter/{cid}/analysis",
+                       data={"turn": "1", "trials": "200"}).get_data(as_text=True)
+    assert "stale skills" not in body      # on Lunatic+ they are legitimate
+
+    try:
+        set_rules(cid, difficulty="hard")
+        body = client.post(f"/chapter/{cid}/analysis",
+                           data={"turn": "1", "trials": "200"}).get_data(as_text=True)
+        assert "stale skills" in body
+        assert "Counter" in body and "Vantage+" in body
+    finally:
+        set_rules(cid)
+
+
+def test_migration_adds_a_missing_column_to_an_older_database():
+    """schema.sql cannot alter an existing table, so migrate() must."""
+    import sqlite3
+    from feaw import db as feawdb
+    path = os.path.join(_tmp, "old.db")
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+                " difficulty TEXT NOT NULL DEFAULT 'lunatic+',"
+                " mode TEXT NOT NULL DEFAULT 'classic')")
+    assert "dlc_owned" not in {
+        r["name"] for r in con.execute("PRAGMA table_info(runs)")}
+    assert feawdb.migrate(con) == ["runs.dlc_owned"]
+    assert "dlc_owned" in {
+        r["name"] for r in con.execute("PRAGMA table_info(runs)")}
+    assert feawdb.migrate(con) == []          # idempotent
+    con.close()
+
+
 if __name__ == "__main__":
     import traceback
     fns = [(n, f) for n, f in sorted(globals().items())

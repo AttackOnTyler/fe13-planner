@@ -84,6 +84,16 @@ header {
 header .spacer { flex: 1; }
 header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
 
+/* Ruleset: which game this playthrough actually is. Sits in the chrome
+   because it governs every panel below, not any one chapter. */
+.ruleset { display: flex; align-items: center; gap: 6px; width: auto; }
+.ruleset select { width: auto; padding: 4px 6px; }
+.ruleset .inline {
+  display: flex; align-items: center; gap: 5px; margin: 0;
+  color: var(--paper); font-size: 11px; white-space: nowrap;
+}
+.ruleset .inline input { width: auto; }
+
 .workbench {
   display: grid;
   grid-template-columns: 258px minmax(0, 1fr) 360px;

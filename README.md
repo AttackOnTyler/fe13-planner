@@ -10,13 +10,13 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 100 passed
+uv run pytest                        # 109 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
-uv run python tests/test_web.py      # 17/17  editor end-to-end
+uv run python tests/test_web.py      # 26/26  editor end-to-end, ruleset, migration
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -83,7 +83,7 @@ reinforcement spawn timing and trigger groups; any search over player phases.
 sql/schema.sql     SQLite: reference data | run state | map data | position store
 sql/seed.sql       config constants w/ provenance, skills, weapons, renown
 feaw/rng.py        2RN true-hit math (exact + sampler)
-feaw/entities.py   Weapon / Combatant / Pair / Config + published lookup tables
+feaw/entities.py   Weapon / Combatant / Pair / Config / Ruleset + published tables
 feaw/combat.py     triangle, rank bonus, procs, strike order, one engagement
 feaw/analysis.py   forecast, Monte Carlo, enemy-phase survival
 feaw/exp.py        battle EXP, Lunatic penalty, internal level, growth rolls
@@ -93,13 +93,13 @@ feaw/ai.py         enemy target selection, phase planning, policy calibration
 feaw/position.py   canonical position serialisation, hashing, outcome store
 feaw/targets.py    stat breakpoints and exact binomial odds of reaching them
 feaw/team.py       pairing evaluation and deployment selection
-feaw/db.py         loaders, L+ skill reroll
+feaw/db.py         loaders, L+ skill reroll, ruleset, column migrations
 web/app.py         Flask + htmx level editor and analysis workbench
 web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 100 tests
+tests/             one file per layer, 109 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -202,6 +202,55 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## Ruleset — which game you are actually playing (v5)
+
+Difficulty is a property of the playthrough, not of Chapter 5, so it lives on
+the `runs` row and is set once from the header: **difficulty**
+(normal/hard/lunatic/lunatic+), **mode** (classic/casual), and **DLC owned**.
+One run per database — a second attempt is a second `FE13_DB` — which stops
+position history pooling across runs played under different rules, where a
+Lunatic reset and a Lunatic+ reset are not the same position even with
+identical units on identical tiles.
+
+Lunatic+ unlocks only after clearing Lunatic, so most runs are not playing it,
+and the tool used to assume otherwise. What actually changes below Lunatic+:
+
+- **The draw disappears, not the skills.** Bosses still carry Luna, Pavise,
+  Aegis; promoted generics carry class passives. What goes away is the *per
+  reset redraw* that `enemy_skill_rolls.reroll_id` exists to store. The enemy
+  form swaps the seven-skill Lunatic+ pool for a fixed picker off the `skills`
+  table, entered once per enemy. Miracle is excluded from that picker because
+  the resolver does not implement it, and offering it would quietly produce
+  numbers that ignore it.
+- **The position store sharpens.** Its bucketed hash exists because Lunatic+
+  smears one position across many skill combinations. Without the draw, resets
+  reproduce the same position exactly and empirical rates converge much faster.
+- **The robustness check narrows to three rules.** `kill_check_ignores_luna_plus`
+  is a question about an enemy that can draw Luna+; where none can, re-planning
+  under it always agrees and would pad the check with a question the run cannot
+  answer. The readout says so rather than silently reporting `robust`.
+
+`dlc_owned` is recorded and gates nothing in combat, deliberately — DLC changes
+what is *available* (classes, items, gold, grinding maps), not how an
+engagement resolves. It is an input to the routing layer, which does not exist
+yet.
+
+Everything else is unchanged: 2RN true hit, the 5-point doubling threshold, the
+triangle by rank, the Dual system, proc priority and AI targeting all still
+decide whether Chrom lives. `exp.py` already threaded `difficulty` through
+`damage_exp` and `apply_second_seal` — Lunatic and Lunatic+ share the EXP
+penalty — and the ruleset is what finally supplies it.
+
+### Schema changes and migration
+
+`sql/schema.sql` is all `CREATE TABLE IF NOT EXISTS`, which skips the whole
+table when it already exists, so a column added later never reaches a database
+created earlier. `db.migrate()` closes that: it reads `PRAGMA table_info`
+before touching anything, applies the `ALTER TABLE`s listed in `db.MIGRATIONS`,
+and runs on every open. Append to that list when you add a column; do not
+rewrite it. Your chapter data is not at risk from a schema change, but back the
+file up anyway — it is one file and there is no undo.
 
 ## The workbench (v4)
 

@@ -18,7 +18,8 @@ from flask import Flask, g, redirect, render_template, request, url_for
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from feaw import ai, db, position, targets, team, threat  # noqa: E402
-from feaw.entities import Combatant, Config, Pair, Weapon  # noqa: E402
+from feaw.entities import (DIFFICULTIES, MODES, Combatant, Config,  # noqa: E402
+                           Pair, Ruleset, Weapon)
 from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
 
 DB_PATH = os.environ.get("FE13_DB", os.path.join(
@@ -32,8 +33,6 @@ OBJECT_KINDS = ["village", "chest", "door", "destructible", "seize", "escape",
                 "shop", "armory", "boss_throne"]
 MOVEMENT_TYPES = ["foot", "mounted", "flying", "armored"]
 AI_MODES = ["aggressive", "stationary", "guard", "trigger"]
-LPLUS_SKILLS = ["Hawkeye", "Luna+", "Pavise+", "Aegis+", "Vantage+",
-                "Counter", "Pass"]
 
 
 # ------------------------------------------------------------------ plumbing
@@ -58,6 +57,10 @@ def _close(_exc):
 
 def cfg() -> Config:
     return db.load_config(con())
+
+
+def ruleset() -> Ruleset:
+    return db.load_ruleset(con())
 
 
 def weapon_named(name: str) -> Weapon:
@@ -194,13 +197,28 @@ def create_chapter():
 
 @app.route("/chapter/<int:cid>")
 def editor(cid):
+    rules = ruleset()
     return render_template("index.html", chapters=chapters(),
                            chapter=chapter_row(cid), cid=cid,
                            terrains=TERRAINS, object_kinds=OBJECT_KINDS,
                            movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
-                           lplus=LPLUS_SKILLS, weapons=weapon_names(),
+                           rules=rules, difficulties=DIFFICULTIES, modes=MODES,
+                           enemy_skills=db.enemy_skill_pool(con(), rules),
+                           weapons=weapon_names(),
                            players=load_players(cid), enemies=load_enemies(cid),
                            grid_html=grid_fragment(cid))
+
+
+@app.route("/run", methods=["POST"])
+def set_run():
+    """Change the ruleset. It is a property of the playthrough, not a chapter."""
+    f = request.form
+    db.save_ruleset(con(), Ruleset(
+        difficulty=f.get("difficulty") if f.get("difficulty") in DIFFICULTIES
+        else "lunatic+",
+        mode=f.get("mode") if f.get("mode") in MODES else "classic",
+        dlc_owned=bool(f.get("dlc_owned"))))
+    return redirect(url_for("editor", cid=int(f["cid"])))
 
 
 @app.route("/chapter/<int:cid>/paint", methods=["POST"])
@@ -281,6 +299,7 @@ def analysis(cid):
     enemies = load_enemies(cid)
     players = load_players(cid)
     c = cfg()
+    rules = ruleset()
     if not players or not enemies:
         return render_template("_readout.html", empty=True)
 
@@ -301,9 +320,15 @@ def analysis(cid):
     variants = {
         "counter-averse": ai.AIPolicy(avoid_counters=True),
         "absolute damage": ai.AIPolicy(damage_metric="absolute"),
-        "scouts with Luna+": ai.AIPolicy(kill_check_ignores_luna_plus=False),
         "reads pair-up": ai.AIPolicy(reads_pair_up_partner=True),
     }
+    # The Luna+ scouting dispute only exists where Luna+ does. Outside
+    # Lunatic+ no enemy can draw it, so re-planning under that rule would
+    # always agree with the base plan and pad the robustness check with a
+    # question this run cannot answer.
+    if rules.lunatic_plus:
+        variants["scouts with Luna+"] = ai.AIPolicy(
+            kill_check_ignores_luna_plus=False)
     base = [a.target_index for a in plan]
     divergent = [name for name, pol in variants.items()
                  if [a.target_index for a in
@@ -314,10 +339,20 @@ def analysis(cid):
                                   players, enemies)
     history = position.PositionStore(con()).stats(pos)
 
+    # Changing difficulty deliberately does not rewrite enemies already placed
+    # -- silently editing entered data is worse than leaving it. But skills
+    # this run cannot roll are still being resolved in combat, so the numbers
+    # above describe a game that is not the one being played. Say so.
+    stale = []
+    if not rules.lunatic_plus:
+        pool = set(db.lunatic_plus_pool(con()))
+        stale = sorted({s for e in enemies
+                        for s in e.pair.lead.skills if s in pool})
+
     return render_template(
         "_readout.html", plan=plan, enemies=enemies, players=players,
         outcomes=outcomes, naive=naive, divergent=divergent, position=pos,
-        history=history, empty=False)
+        history=history, rules=rules, stale_skills=stale, empty=False)
 
 
 @app.route("/chapter/<int:cid>/tile", methods=["POST"])

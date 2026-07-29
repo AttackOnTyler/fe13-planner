@@ -7,7 +7,7 @@ import random
 import sqlite3
 from typing import Dict, List, Optional
 
-from .entities import Combatant, Config, Weapon
+from .entities import Combatant, Config, Ruleset, Weapon
 
 SQL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sql")
 
@@ -19,10 +19,38 @@ def connect(path: str = "fe13.db") -> sqlite3.Connection:
     return con
 
 
+# Columns added to schema.sql after the first databases were created. Every
+# statement in schema.sql is CREATE TABLE IF NOT EXISTS, which skips the whole
+# table when it already exists -- so a new column never reaches an existing
+# file without an explicit ALTER. Append to this list when you add one; do not
+# rewrite history, and do not remove entries.
+MIGRATIONS = [
+    ("runs", "dlc_owned", "INTEGER NOT NULL DEFAULT 0"),
+]
+
+
+def migrate(con: sqlite3.Connection) -> List[str]:
+    """Add any columns missing from an older database. Returns what it added.
+
+    Idempotent and safe to run on every open: it inspects the live table
+    before touching it, so a current database comes back unchanged.
+    """
+    applied: List[str] = []
+    for table, column, decl in MIGRATIONS:
+        cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+        if not cols:
+            continue                      # table not created yet; schema will
+        if column not in cols:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            applied.append(f"{table}.{column}")
+    return applied
+
+
 def init_db(path: str = "fe13.db", seed: bool = True) -> sqlite3.Connection:
     con = connect(path)
     with open(os.path.join(SQL_DIR, "schema.sql")) as fh:
         con.executescript(fh.read())
+    migrate(con)
     if seed:
         with open(os.path.join(SQL_DIR, "seed.sql")) as fh:
             con.executescript(fh.read())
@@ -59,16 +87,77 @@ def lunatic_plus_pool(con: sqlite3.Connection) -> List[str]:
             con.execute("SELECT name FROM skills WHERE lunatic_plus = 1")]
 
 
+def fixed_skill_pool(con: sqlite3.Connection) -> List[str]:
+    """Skills an enemy can carry when there is no Lunatic+ draw.
+
+    Everything outside the Lunatic+ pool: the procs a boss carries and the
+    passives a promoted generic carries. Miracle is excluded because the
+    resolver does not implement it, and offering it would silently produce
+    numbers that ignore it.
+    """
+    return [r["name"] for r in con.execute(
+        "SELECT name FROM skills WHERE lunatic_plus = 0 AND name <> 'Miracle' "
+        "ORDER BY kind DESC, name")]
+
+
+def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
+    """The skills the editor should offer for an enemy under this ruleset."""
+    return (lunatic_plus_pool(con) if ruleset.lunatic_plus
+            else fixed_skill_pool(con))
+
+
+# ------------------------------------------------------------------- ruleset
+def active_run(con: sqlite3.Connection) -> sqlite3.Row:
+    """The single run row, created on first use.
+
+    One run per database is the whole model: a playthrough is a file, and a
+    second attempt at the game is a second `FE13_DB`. That keeps position
+    history from pooling across runs played under different rules, which would
+    be silently wrong -- a Lunatic reset and a Lunatic+ reset are not the same
+    position even with identical units on identical tiles.
+    """
+    r = con.execute("SELECT * FROM runs ORDER BY id LIMIT 1").fetchone()
+    if r is None:
+        con.execute("INSERT INTO runs (name) VALUES ('run 1')")
+        con.commit()
+        r = con.execute("SELECT * FROM runs ORDER BY id LIMIT 1").fetchone()
+    return r
+
+
+def load_ruleset(con: sqlite3.Connection) -> Ruleset:
+    r = active_run(con)
+    return Ruleset(difficulty=r["difficulty"], mode=r["mode"],
+                   dlc_owned=bool(r["dlc_owned"]))
+
+
+def save_ruleset(con: sqlite3.Connection, ruleset: Ruleset) -> None:
+    con.execute("UPDATE runs SET difficulty = ?, mode = ?, dlc_owned = ? "
+                "WHERE id = ?",
+                (ruleset.difficulty, ruleset.mode, int(ruleset.dlc_owned),
+                 active_run(con)["id"]))
+    con.commit()
+
+
 def roll_enemy_skills(con: sqlite3.Connection, enemy_ids: List[int],
                       seed: Optional[int] = None,
-                      skills_each: int = 2) -> Dict[int, List[str]]:
+                      skills_each: Optional[int] = None,
+                      ruleset: Optional[Ruleset] = None) -> Dict[int, List[str]]:
     """Model a soft reset: every enemy redraws from the Lunatic+ pool.
 
     Each enemy and boss receives TWO skills from the pool. A given map is
     therefore not one scenario but a distribution over skill assignments, and
     "reset until the Vantage+ enemy isn\'t at the chokepoint" is a real
     strategy. Bump reroll_id in enemy_skill_rolls to store each attempt.
+
+    Outside Lunatic+ there is no draw at all, so every enemy comes back with
+    an empty list -- their skills are fixed and belong on the enemy row, not
+    redrawn per reset. Pass `ruleset` to get that behaviour; `skills_each`
+    overrides it when you want to force a draw regardless.
     """
+    if skills_each is None:
+        skills_each = ruleset.skills_drawn_per_enemy if ruleset else 2
+    if skills_each <= 0:
+        return {eid: [] for eid in enemy_ids}
     rng = random.Random(seed)
     pool = lunatic_plus_pool(con)
     return {eid: rng.sample(pool, k=min(skills_each, len(pool)))

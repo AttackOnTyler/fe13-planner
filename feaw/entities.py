@@ -81,6 +81,60 @@ class Config(dict):
         return float(self[key])
 
 
+DIFFICULTIES = ("normal", "hard", "lunatic", "lunatic+")
+MODES = ("classic", "casual")
+
+
+@dataclass(frozen=True)
+class Ruleset:
+    """Which game you are actually playing.
+
+    This is a property of a playthrough, not of a chapter, which is why it
+    lives on the `runs` row rather than on `chapters`. It decides three things
+    the rest of the library cannot infer:
+
+      * whether enemies draw Lunatic+ skills at all (they only do on
+        Lunatic+, which unlocks after clearing Lunatic),
+      * whether the Lunatic damage-EXP penalty applies (Lunatic *and*
+        Lunatic+ -- see exp.damage_exp),
+      * whether a lost unit is lost (Classic) or returns (Casual).
+
+    `dlc_owned` is recorded but deliberately gates nothing in the combat
+    maths, because DLC changes what is *available* -- classes, items, gold and
+    grinding maps -- not how an engagement resolves. It is an input to the
+    routing layer, which does not exist yet.
+    """
+    difficulty: str = "lunatic+"
+    mode: str = "classic"
+    dlc_owned: bool = False
+
+    @property
+    def lunatic_plus(self) -> bool:
+        return self.difficulty == "lunatic+"
+
+    @property
+    def skills_drawn_per_enemy(self) -> int:
+        """How many skills each enemy redraws on a soft reset.
+
+        Zero outside Lunatic+. That does NOT mean enemies have no skills --
+        bosses carry fixed ones, and generic promoted enemies carry class
+        skills. What disappears is the *draw*, and with it the reroll space
+        that makes `enemy_skill_rolls.reroll_id` worth storing.
+        """
+        return 2 if self.lunatic_plus else 0
+
+    @property
+    def has_exp_penalty(self) -> bool:
+        """Damage EXP drops after repeated hits on Lunatic and Lunatic+."""
+        return self.difficulty in ("lunatic", "lunatic+")
+
+    def label(self) -> str:
+        bits = [self.difficulty.title().replace("+", "+"), self.mode]
+        if self.dlc_owned:
+            bits.append("DLC")
+        return " · ".join(bits)
+
+
 @dataclass
 class Weapon:
     name: str = "Unarmed"

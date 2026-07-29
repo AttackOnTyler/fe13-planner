@@ -33,7 +33,7 @@ htmx is vendored in `web/static/`, so the app works with no internet.
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 100 passed
+uv run pytest                    # 109 passed
 ```
 
 ```bash
@@ -65,6 +65,21 @@ Glyphs: player initials, enemy labels, and `V`illage `C`hest `D`oor `S`eize
 carries a coloured dot in its bottom-right corner; impassable tiles are hatched
 (walls grey, water blue).
 
+## Workflow 0 — set the ruleset once
+
+Top right of the header: **difficulty**, **mode**, **DLC**. Do this before
+anything else, because it changes what the rest of the screen offers.
+
+Lunatic+ only unlocks after you clear Lunatic, so if you have not, pick
+`lunatic`. The enemy panel then stops offering the seven Lunatic+ skills — no
+enemy in your game can roll them — and offers the fixed skills a boss actually
+carries instead. Casual/Classic is recorded; DLC is recorded and currently
+gates nothing in the combat maths, because DLC changes what you can *field*,
+not how a fight resolves.
+
+One run per database. A second playthrough is a second `FE13_DB`, which keeps
+recorded attempts from pooling across runs played under different rules.
+
 ## Workflow A — build a chapter (once per map)
 
 Do this while looking at the map in-game or in a guide. Fifteen minutes a
@@ -85,8 +100,10 @@ chapter, and you never do it again for that chapter.
    stays loaded, so a row of eight identical Barbarians is eight clicks. Change
    two numbers for the next type.
 
-   **Leave the Lunatic+ checkboxes empty while building.** They describe one
-   specific map load, not the chapter. Tick them in Workflow B.
+   **On Lunatic+, leave the skill checkboxes empty while building.** They
+   describe one specific map load, not the chapter — tick them in Workflow B.
+   **On any other difficulty they are part of the chapter**: there is no draw,
+   so tick a boss's fixed skills now and never touch them again.
 
    Set AI correctly: `aggressive` charges, `stationary` never moves. Getting
    this wrong is the single biggest source of wrong danger zones.
@@ -94,10 +111,15 @@ chapter, and you never do it again for that chapter.
 
 ## Workflow B — plan a turn (every reset)
 
-1. **Enter the draw.** Soft reset, look at what the enemies rolled, tick the
-   two skills on each. Two skills per enemy, always. This is the step people
-   skip, and it is the step that decides whether the numbers mean anything —
-   Counter and Luna+ on the same Barbarian is a different map.
+1. **Enter the draw** — *Lunatic+ only.* Soft reset, look at what the enemies
+   rolled, tick the two skills on each. Two skills per enemy, always. This is
+   the step people skip, and it is the step that decides whether the numbers
+   mean anything — Counter and Luna+ on the same Barbarian is a different map.
+
+   On any other difficulty, skip this: there is no redraw, you entered the
+   fixed skills in Workflow A, and the position you are looking at is the same
+   one you were looking at last reset. That is why recorded attempts converge
+   so much faster below Lunatic+.
 2. **Place your units** where you are considering putting them.
 3. **Run analysis.** Read it in this order:
    - **survives** — anything under ~98% is a unit you can lose. There is no
@@ -159,6 +181,16 @@ robustness check on that turn.
   project. Correct them in `feaw/threat.py` when you have real values.
 - **The AI model is unconfirmed.** Everything else is sourced from published
   formulas; targeting is not. That's what the robustness flag is for.
+- **Back up before a schema change.** Your chapters live in one SQLite file and
+  there is no undo. `cp fe13.db backups/fe13-$(date +%F).db` costs nothing.
+  Running the app applies any new columns automatically (`db.migrate`), and it
+  never touches existing rows — but a backup is still the cheap insurance.
+- **`demo.py` writes to `demo-scratch.db`, not `fe13.db`.** It used to rebuild
+  the live database from empty, which deleted whatever you had entered. If you
+  are on an older copy, do not run it.
+- **Changing difficulty does not rewrite enemies you already placed.** Skills
+  ticked under Lunatic+ stay on those enemies; the picker just stops offering
+  them. Clear them by hand if you switch a chapter over.
 
 ## Where the numbers come from
 
