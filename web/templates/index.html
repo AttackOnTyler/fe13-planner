@@ -12,14 +12,19 @@
 <header>
   <h1>Lunatic+ workbench</h1>
   {% if chapters %}
-  <form method="get" style="width:auto" onchange="this.submit()">
-    <select name="go" onchange="location='/chapter/'+this.value">
-      {% for c in chapters %}
-      <option value="{{ c['id'] }}" {% if chapter and c['id']==chapter['id'] %}selected{% endif %}>
-        {{ c['number'] }} · {{ c['name'] }}</option>
-      {% endfor %}
-    </select>
-  </form>
+  <!-- Plain select, no wrapping form. It used to sit inside a
+       <form method="get" onchange="this.submit()">, and because change events
+       bubble, the form submitted to the current URL at the same moment the
+       select tried to navigate -- so switching chapters just reloaded the one
+       you were already on. -->
+  <select class="chapter-switch" aria-label="chapter"
+          onchange="location.href = '/chapter/' + this.value">
+    {% for c in chapters %}
+    <option value="{{ c['id'] }}" {% if chapter and c['id']==chapter['id'] %}selected{% endif %}>
+      {{ c['number'] }} · {{ c['name'] }}</option>
+    {% endfor %}
+  </select>
+  <a class="btnlink" href="{{ url_for('index', new=1) }}">+ New chapter</a>
   {% endif %}
   {% if chapter %}
   <form method="post" action="/run" class="ruleset" onchange="this.submit()">
@@ -43,8 +48,11 @@
 
 {% if not chapter %}
 <div class="col" style="max-width:420px;margin:40px auto">
-  <p class="eyebrow">No chapters yet</p>
+  <p class="eyebrow">{% if chapters %}New chapter{% else %}No chapters yet{% endif %}</p>
   <div class="empty">A chapter is a grid plus the units on it. Give it a size and start painting terrain — nothing is locked in, and you can resize later by editing the row.</div>
+  {% if chapters %}
+  <p class="note">Or go back to <a href="{{ url_for('editor', cid=chapters[0]['id']) }}">{{ chapters[0]['number'] }} · {{ chapters[0]['name'] }}</a>.</p>
+  {% endif %}
   <form method="post" action="/chapter" style="margin-top:16px">
     <div class="row"><div><label>Number</label><input name="number" value="P" required></div>
     <div><label>Name</label><input name="name" value="The Verge of History" required></div></div>
@@ -64,12 +72,15 @@
     <form id="tools">
       <input type="hidden" name="tool" id="tool" value="terrain:plain">
       <div class="toolgrid" id="terrain-tools">
-        {% for t in terrains %}
-        <button type="button" onclick="pick(this,'terrain:{{ t }}')"
-                aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ t }}</button>
+        {% for name, t in terrains.items() %}
+        <button type="button" onclick="pick(this,'terrain:{{ name }}')"
+                aria-pressed="{{ 'true' if loop.first else 'false' }}"
+                class="{{ '' if name in builtin_terrains else 'custom' }}"
+                title="{{ name }} · Def +{{ t.def_bonus }} · Avo +{{ t.avo_bonus }}{% if t.heal_pct %} · heals {{ t.heal_pct }}%{% endif %} · foot {{ 'impassable' if t.cost_for('foot') >= impassable else t.cost_for('foot') }}">{{ name }}</button>
         {% endfor %}
         <button type="button" onclick="pick(this,'erase:')" aria-pressed="false">erase</button>
       </div>
+      <p class="note"><a href="#terrain-editor">Add a terrain →</a></p>
 
       <fieldset style="margin-top:14px"><legend>Map object</legend>
         <div class="row">
@@ -132,6 +143,51 @@
         <button type="button" style="margin-top:9px" onclick="pick(null,'player:')">Place units</button>
       </fieldset>
     </form>
+
+    <!-- Outside #tools deliberately: nesting a form inside another is invalid
+         HTML, and hx-include="#tools" would sweep these fields into every
+         paint request. -->
+    <details class="terrain-editor" id="terrain-editor">
+      <summary>Add a terrain</summary>
+      <form method="post" action="/chapter/{{ cid }}/terrain">
+        <label>Name</label>
+        <input name="t_name" placeholder="floor" required>
+        <div class="row">
+          <div><label>Def</label><input name="t_def" type="number" value="0"></div>
+          <div><label>Avo</label><input name="t_avo" type="number" value="0"></div>
+          <div><label>Heal %</label><input name="t_heal" type="number" value="0"></div>
+        </div>
+        <label>Move cost (foot)</label>
+        <input name="t_cost" type="number" value="1" min="1">
+        <div class="checks" style="margin-top:6px">
+          <label><input type="checkbox" name="t_impassable"> impassable</label>
+          <label><input type="checkbox" name="t_no_mounted"> no horses</label>
+          <label><input type="checkbox" name="t_no_armored"> no armour</label>
+        </div>
+        <button style="margin-top:9px">Add brush</button>
+      </form>
+      <p class="note">Indoor maps are the common case: <strong>floor</strong> at 0/0/0, cost 1. Re-adding a name edits it. The nine builtins are sketch values I chose, not sourced tables — anything you read off the real game is better data, which is why they are visible in the tooltips.</p>
+      {% set custom = terrains.keys() | reject('in', builtin_terrains) | list %}
+      {% if custom %}
+      <p class="eyebrow" style="margin-top:12px">Yours</p>
+      {% for name in custom %}
+      <form method="post" action="/chapter/{{ cid }}/terrain/delete" class="inline-del">
+        <input type="hidden" name="name" value="{{ name }}">
+        <span>{{ name }}</span>
+        <button title="tiles already painted keep the numbers they were painted with">remove</button>
+      </form>
+      {% endfor %}
+      {% endif %}
+    </details>
+
+    <details class="terrain-editor">
+      <summary>Danger zone</summary>
+      <form method="post" action="/chapter/{{ cid }}/delete"
+            onsubmit="return confirm('Delete this chapter and everything painted on it? This cannot be undone.')">
+        <button class="danger">Delete {{ chapter['number'] }} · {{ chapter['name'] }}</button>
+      </form>
+      <p class="note">Removes the grid, its terrain, objects, enemies and units. Recorded attempts are keyed to the chapter <em>number</em>, so they survive — remake a chapter with the same number and its history comes back.</p>
+    </details>
   </div>
 
   <!-- ------------------------------------------------ map -->

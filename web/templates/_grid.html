@@ -4,7 +4,7 @@
     {% for c in row %}
     {% set key = c.x ~ ',' ~ c.y %}
     {% set s = survival.get(key) %}
-    <button class="cell t{{ c.threat if c.threat < 5 else 5 }} {{ c.terrain }}{% if c.impassable %} impassable{% endif %}"
+    <button class="cell t{{ c.threat if c.threat < 5 else 5 }} {{ c.terrain }}{% if c.terrain != 'plain' %} marked{% endif %}{% if c.impassable %} impassable{% endif %}"
             role="gridcell"
             hx-post="/chapter/{{ cid }}/paint"
             hx-vals='{"x": {{ c.x }}, "y": {{ c.y }}}'

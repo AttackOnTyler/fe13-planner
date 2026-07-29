@@ -94,6 +94,34 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
 }
 .ruleset .inline input { width: auto; }
 
+.chapter-switch { width: auto; max-width: 260px; padding: 4px 6px; }
+.btnlink {
+  font-family: var(--cond); font-size: 11px; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--steel); text-decoration: none;
+  border: 1px solid var(--rule-solid); border-radius: 2px; padding: 5px 9px;
+  white-space: nowrap;
+}
+.btnlink:hover { border-color: var(--steel); background: #1d2634; }
+
+/* Palette editing and destructive actions: present but folded away, so the
+   brush grid stays the thing you look at. */
+.terrain-editor { margin-top: 14px; border-top: 1px solid var(--rule-solid); }
+.terrain-editor > summary {
+  cursor: pointer; padding: 9px 0 7px; color: var(--dim);
+  font-family: var(--cond); font-size: 10px; letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.terrain-editor > summary:hover { color: var(--paper); }
+.inline-del {
+  display: flex; align-items: center; gap: 8px; margin: 4px 0;
+  font-family: var(--mono); font-size: 11px;
+}
+.inline-del span { flex: 1; min-width: 0; }
+.inline-del button { width: auto; padding: 3px 8px; font-size: 10px; }
+.toolgrid button.custom { border-style: dashed; }
+button.danger { background: #3b1a17; border-color: #6b2f28; color: #f0938a; }
+button.danger:hover { background: #4d211d; border-color: var(--bad); }
+
 .workbench {
   display: grid;
   grid-template-columns: 258px minmax(0, 1fr) 360px;
@@ -150,16 +178,12 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
     45deg, #0d1622, #0d1622 3px, #16283c 3px, #16283c 6px);
 }
 
-/* Terrain marker: a dot in the bottom-right corner. Every terrain that is
-   not plain gets one, so painting a tile always produces visible feedback --
-   otherwise road, thicket and pillar are silently indistinguishable from the
-   default and you cannot tell whether the brush landed. */
-.cell.road::after,
-.cell.forest::after,
-.cell.thicket::after,
-.cell.fort::after,
-.cell.pillar::after,
-.cell.mountain::after {
+/* Terrain marker: a dot in the bottom-right corner. Driven by `marked`, which
+   the grid adds to every terrain that is not plain -- including ones you
+   define yourself, which have no rule of their own. Without it, painting road,
+   thicket, pillar or a custom `floor` produces no visible feedback at all and
+   you cannot tell whether the brush landed. */
+.cell.marked::after {
   content: "";
   position: absolute;
   inset: auto 2px 2px auto;
@@ -173,6 +197,12 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
 .cell.mountain::after { background: #8a7a5e; }
 .cell.pillar::after   { background: #9aa4b6; border-radius: 1px; }
 .cell.road::after     { background: #4a5364; width: 4px; height: 4px; }
+/* Terrains you defined have no colour of their own; a hollow ring keeps them
+   distinguishable from the builtins without inventing a meaning for it. */
+.cell.marked:not(.forest):not(.thicket):not(.fort):not(.mountain):not(.pillar):not(.road)::after {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px #9aa4b6;
+}
 
 /* Survival inset: a unit's odds on this tile, read as a rising bar. */
 .surv {

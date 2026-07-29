@@ -33,7 +33,7 @@ htmx is vendored in `web/static/`, so the app works with no internet.
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 109 passed
+uv run pytest                    # 120 passed
 ```
 
 ```bash
@@ -80,6 +80,15 @@ not how a fight resolves.
 One run per database. A second playthrough is a second `FE13_DB`, which keeps
 recorded attempts from pooling across runs played under different rules.
 
+## Getting around
+
+The header carries the chapter switcher and **+ New chapter**. Switching
+chapters navigates; creating one does not replace what you have. To remove a
+chapter, *Danger zone* at the bottom of the brush column — it takes the grid,
+terrain, objects, enemies and units with it. Recorded attempts key on the
+chapter *number*, so they outlive the row: remake a chapter numbered `2` and
+its history comes back.
+
 ## Workflow A — build a chapter (once per map)
 
 Do this while looking at the map in-game or in a guide. Fifteen minutes a
@@ -92,6 +101,17 @@ chapter, and you never do it again for that chapter.
    impassable; forest and mountain cost more for horses and armour and are free
    for fliers. This is what makes threat ranges correct, so it matters more
    than it looks.
+
+   **Missing a brush? Add it.** *Add a terrain* at the bottom of the brush
+   column takes a name, Def, Avo, heal %, move cost, and per-class blocks
+   (impassable / no horses / no armour). The common one is indoor maps:
+   `floor` at 0/0/0, cost 1. It becomes a brush immediately.
+
+   The nine builtins are sketch values I chose, not sourced tables — hover a
+   brush to see its numbers. Anything you read off the real game beats them,
+   so correcting the palette is the intended use, not a workaround. Builtins
+   are not editable in place (rewriting `forest` would change what maps you
+   already painted mean); add a differently-named one instead.
 3. **Drop map objects.** Villages (set the reward and the turn it burns),
    chests (set what's inside and whether you need a lockpick), doors and
    breakable walls. Doors block pathing until opened — yours *and* the enemy's.

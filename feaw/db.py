@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sqlite3
 from typing import Dict, List, Optional
 
@@ -54,6 +55,9 @@ def init_db(path: str = "fe13.db", seed: bool = True) -> sqlite3.Connection:
     if seed:
         with open(os.path.join(SQL_DIR, "seed.sql")) as fh:
             con.executescript(fh.read())
+    # Unconditional, not gated on `seed`: an existing database predates the
+    # terrain palette and would otherwise open with no brushes at all.
+    ensure_builtin_terrain(con)
     con.commit()
     return con
 
@@ -104,6 +108,82 @@ def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
     """The skills the editor should offer for an enemy under this ruleset."""
     return (lunatic_plus_pool(con) if ruleset.lunatic_plus
             else fixed_skill_pool(con))
+
+
+# ------------------------------------------------------------------- terrain
+# threat.DEFAULT_TERRAIN stays the single source of truth for the builtins, so
+# the palette cannot drift from what the library falls back to when there is no
+# database at all. Imported lazily: db.py has no business dragging the combat
+# resolver in at module load.
+def ensure_builtin_terrain(con: sqlite3.Connection) -> None:
+    """Seed the nine sketch terrains. INSERT OR IGNORE -- never clobbers edits."""
+    from .threat import ARMORED, DEFAULT_TERRAIN, FOOT, MOUNTED
+    for i, (name, t) in enumerate(DEFAULT_TERRAIN.items()):
+        con.execute(
+            "INSERT OR IGNORE INTO terrain_types (name, def_bonus, avo_bonus, "
+            "heal_pct, hazard_dmg, move_cost_foot, move_cost_mounted, "
+            "move_cost_armored, builtin, sort_order) "
+            "VALUES (?,?,?,?,?,?,?,?,1,?)",
+            (name, t.def_bonus, t.avo_bonus, t.heal_pct, t.hazard_damage,
+             t.cost_for(FOOT), t.cost_for(MOUNTED), t.cost_for(ARMORED), i))
+
+
+def load_terrain(con: sqlite3.Connection) -> Dict[str, "object"]:
+    """The full brush palette: builtins plus anything the user added."""
+    from .threat import ARMORED, FOOT, MOUNTED, Terrain
+    out: Dict[str, Terrain] = {}
+    for r in con.execute("SELECT * FROM terrain_types "
+                         "ORDER BY builtin DESC, sort_order, name"):
+        out[r["name"]] = Terrain(
+            name=r["name"],
+            costs={FOOT: r["move_cost_foot"],
+                   MOUNTED: r["move_cost_mounted"],
+                   ARMORED: r["move_cost_armored"]},
+            def_bonus=r["def_bonus"], avo_bonus=r["avo_bonus"],
+            heal_pct=r["heal_pct"], hazard_damage=r["hazard_dmg"])
+    return out
+
+
+def add_terrain(con: sqlite3.Connection, name: str, *, def_bonus: int = 0,
+                avo_bonus: int = 0, heal_pct: int = 0, hazard_dmg: int = 0,
+                cost_foot: int = 1, cost_mounted: int = 1,
+                cost_armored: int = 1) -> str:
+    """Add or update a user terrain. Returns the stored name.
+
+    Builtins are not editable through here: silently rewriting `forest` under
+    someone who has painted with it would change what their maps mean.
+    """
+    # Slugified because the name is emitted as a CSS class on every grid cell,
+    # so "Stone Floor" has to survive as a single valid class token.
+    name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not name:
+        raise ValueError("terrain needs a name")
+    row = con.execute("SELECT builtin FROM terrain_types WHERE name = ?",
+                      (name,)).fetchone()
+    if row is not None and row["builtin"]:
+        raise ValueError(f"{name!r} is a builtin terrain")
+    con.execute(
+        "INSERT INTO terrain_types (name, def_bonus, avo_bonus, heal_pct, "
+        "hazard_dmg, move_cost_foot, move_cost_mounted, move_cost_armored, "
+        "builtin, sort_order) VALUES (?,?,?,?,?,?,?,?,0,500) "
+        "ON CONFLICT(name) DO UPDATE SET def_bonus=excluded.def_bonus, "
+        "avo_bonus=excluded.avo_bonus, heal_pct=excluded.heal_pct, "
+        "hazard_dmg=excluded.hazard_dmg, "
+        "move_cost_foot=excluded.move_cost_foot, "
+        "move_cost_mounted=excluded.move_cost_mounted, "
+        "move_cost_armored=excluded.move_cost_armored",
+        (name, def_bonus, avo_bonus, heal_pct, hazard_dmg,
+         cost_foot, cost_mounted, cost_armored))
+    con.commit()
+    return name
+
+
+def delete_terrain(con: sqlite3.Connection, name: str) -> bool:
+    """Drop a user terrain. Tiles already painted with it keep their numbers."""
+    cur = con.execute("DELETE FROM terrain_types WHERE name = ? AND builtin = 0",
+                      (name,))
+    con.commit()
+    return cur.rowcount > 0
 
 
 # ------------------------------------------------------------------- ruleset

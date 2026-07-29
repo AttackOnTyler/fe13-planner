@@ -27,8 +27,6 @@ DB_PATH = os.environ.get("FE13_DB", os.path.join(
 
 app = Flask(__name__)
 
-TERRAINS = ["plain", "road", "forest", "thicket", "mountain", "fort",
-            "pillar", "wall", "water"]
 OBJECT_KINDS = ["village", "chest", "door", "destructible", "seize", "escape",
                 "shop", "armory", "boss_throne"]
 MOVEMENT_TYPES = ["foot", "mounted", "flying", "armored"]
@@ -63,6 +61,11 @@ def ruleset() -> Ruleset:
     return db.load_ruleset(con())
 
 
+def terrain_types():
+    """The brush palette, builtins first. Never empty -- init_db seeds it."""
+    return db.load_terrain(con())
+
+
 def weapon_named(name: str) -> Weapon:
     if not name:
         return Weapon()
@@ -92,8 +95,16 @@ def load_grid(cid) -> Grid:
     ch = chapter_row(cid)
     grid = Grid.blank(ch["width"] or 15, ch["height"] or 10)
     for r in con().execute("SELECT * FROM map_tiles WHERE chapter_id = ?", (cid,)):
-        grid.tiles[(r["x"], r["y"])] = DEFAULT_TERRAIN.get(
-            r["terrain"], DEFAULT_TERRAIN["plain"])
+        # Rebuild from the row's own numbers, captured at paint time -- not
+        # from the palette. Editing or deleting a terrain type must not
+        # silently change what an already-painted map means.
+        grid.tiles[(r["x"], r["y"])] = threat.Terrain(
+            name=r["terrain"],
+            costs={threat.FOOT: r["move_cost_foot"],
+                   threat.MOUNTED: r["move_cost_mounted"],
+                   threat.ARMORED: r["move_cost_armored"]},
+            def_bonus=r["def_bonus"], avo_bonus=r["avo_bonus"],
+            heal_pct=r["heal_pct"], hazard_damage=r["hazard_dmg"])
     for r in con().execute("SELECT * FROM map_objects WHERE chapter_id = ?", (cid,)):
         grid.objects[(r["x"], r["y"])] = MapObject(
             kind=r["kind"], pos=(r["x"], r["y"]), label=r["label"] or "",
@@ -176,8 +187,11 @@ def grid_fragment(cid, tool=None, survival=None):
 @app.route("/")
 def index():
     chs = chapters()
-    if not chs:
-        return render_template("index.html", chapters=[], chapter=None)
+    # ?new=1 reaches the create form even when chapters already exist. It used
+    # to render only when there were none, so the first chapter you made was
+    # also the last one you could make.
+    if not chs or request.args.get("new"):
+        return render_template("index.html", chapters=chs, chapter=None)
     return redirect(url_for("editor", cid=chs[0]["id"]))
 
 
@@ -198,15 +212,57 @@ def create_chapter():
 @app.route("/chapter/<int:cid>")
 def editor(cid):
     rules = ruleset()
+    palette = terrain_types()
+    builtin = {r["name"] for r in
+               con().execute("SELECT name FROM terrain_types WHERE builtin = 1")}
     return render_template("index.html", chapters=chapters(),
                            chapter=chapter_row(cid), cid=cid,
-                           terrains=TERRAINS, object_kinds=OBJECT_KINDS,
+                           terrains=palette, builtin_terrains=builtin,
+                           impassable=threat.IMPASSABLE,
+                           object_kinds=OBJECT_KINDS,
                            movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
                            rules=rules, difficulties=DIFFICULTIES, modes=MODES,
                            enemy_skills=db.enemy_skill_pool(con(), rules),
                            weapons=weapon_names(),
                            players=load_players(cid), enemies=load_enemies(cid),
                            grid_html=grid_fragment(cid))
+
+
+@app.route("/chapter/<int:cid>/terrain", methods=["POST"])
+def add_terrain(cid):
+    """Add a brush. 'Floor' with 0/0/0 and cost 1 is the indoor-map case."""
+    f = request.form
+    try:
+        cost = threat.IMPASSABLE if f.get("t_impassable") else \
+            max(1, int(f.get("t_cost") or 1))
+        db.add_terrain(
+            con(), f.get("t_name", ""),
+            def_bonus=int(f.get("t_def") or 0),
+            avo_bonus=int(f.get("t_avo") or 0),
+            heal_pct=int(f.get("t_heal") or 0),
+            cost_foot=cost,
+            cost_mounted=threat.IMPASSABLE if f.get("t_no_mounted") else cost,
+            cost_armored=threat.IMPASSABLE if f.get("t_no_armored") else cost)
+    except ValueError:
+        pass          # a blank or builtin name is a no-op, not a 500
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/terrain/delete", methods=["POST"])
+def remove_terrain(cid):
+    db.delete_terrain(con(), request.form.get("name", ""))
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/delete", methods=["POST"])
+def delete_chapter(cid):
+    """Drop a chapter and everything painted on it. Not undoable."""
+    c = con()
+    for table in ("map_tiles", "map_objects", "enemies", "chapter_players"):
+        c.execute(f"DELETE FROM {table} WHERE chapter_id = ?", (cid,))
+    c.execute("DELETE FROM chapters WHERE id = ?", (cid,))
+    c.commit()
+    return redirect(url_for("index"))
 
 
 @app.route("/run", methods=["POST"])
@@ -231,14 +287,17 @@ def paint(cid):
     if kind == "terrain":
         con().execute("DELETE FROM map_tiles WHERE chapter_id=? AND x=? AND y=?",
                       (cid, x, y))
-        if value != "plain":
-            t = DEFAULT_TERRAIN[value]
+        palette = terrain_types()
+        if value != "plain" and value in palette:
+            t = palette[value]
             con().execute(
                 "INSERT INTO map_tiles (chapter_id,x,y,terrain,def_bonus,"
-                "avo_bonus,heal_pct,move_cost_foot,move_cost_mounted,"
-                "move_cost_armored,impassable) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "avo_bonus,heal_pct,hazard_dmg,move_cost_foot,"
+                "move_cost_mounted,move_cost_armored,impassable) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (cid, x, y, value, t.def_bonus, t.avo_bonus, t.heal_pct,
-                 t.cost_for("foot"), t.cost_for("mounted"), t.cost_for("armored"),
+                 t.hazard_damage, t.cost_for("foot"), t.cost_for("mounted"),
+                 t.cost_for("armored"),
                  int(t.cost_for("foot") >= threat.IMPASSABLE)))
     elif kind == "object":
         con().execute("DELETE FROM map_objects WHERE chapter_id=? AND x=? AND y=?",

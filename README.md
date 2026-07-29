@@ -10,13 +10,13 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 109 passed
+uv run pytest                        # 120 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
-uv run python tests/test_web.py      # 26/26  editor end-to-end, ruleset, migration
+uv run python tests/test_web.py      # 37/37  editor, terrain palette, navigation, ruleset
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -72,7 +72,9 @@ the halving itself. `turn_log.predicted` vs `turn_log.observed` exists to settle
 this from logged play.
 
 `threat.DEFAULT_TERRAIN` is a sketching convenience, not a claim about the
-game's terrain tables — override it with real per-chapter `map_tiles` rows.
+game's terrain tables. It is now the *seed* for the editable `terrain_types`
+palette rather than the last word — correct a value in the app and every tile
+painted afterwards uses yours.
 
 Not yet implemented: Miracle; staff and heal actions during the enemy phase;
 reinforcement spawn timing and trigger groups; any search over player phases.
@@ -99,7 +101,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 109 tests
+tests/             one file per layer, 120 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -184,9 +186,18 @@ seize/escape/throne tiles. Closed doors and intact walls block both your
 pathing and enemy threat ranges automatically. `map_objects` and the
 per-class `move_cost_*` columns are in the schema.
 
-**Data: not done.** `threat.DEFAULT_TERRAIN` holds sketching values I chose,
-not verified Awakening terrain tables, and **zero actual chapters are
-entered** — no tile layouts, no enemy rosters, no village or chest contents.
+**Data: not done, but now correctable in the app.** `threat.DEFAULT_TERRAIN`
+still holds sketching values I chose rather than verified Awakening tables —
+it is the fallback when there is no database at all, and it seeds the
+`terrain_types` palette on first open. The editor can add terrains (name, Def,
+Avo, heal, per-class move cost, impassable), so a value read off the real game
+can go straight in without a code change. Builtins are not editable in place:
+rewriting `forest` would retroactively change what an already-painted map
+means. Painted tiles store their own numbers at paint time for the same
+reason, so editing or deleting a terrain type never rewrites history.
+
+**Zero actual chapters are entered** — no tile layouts, no enemy rosters, no
+village or chest contents.
 That is data entry, and it is the largest remaining task by hours. It is also
 the part that most benefits from being crowdsourced or scraped rather than
 typed by either of us.

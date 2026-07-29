@@ -230,6 +230,135 @@ def test_history_is_keyed_to_the_position_not_the_chapter():
     assert "1 attempts" in body
 
 
+# --------------------------------------------------------------- terrain
+def test_builtin_terrain_palette_is_seeded():
+    with webapp.app.app_context():
+        palette = webapp.terrain_types()
+    assert "plain" in palette and "forest" in palette and "water" in palette
+    assert palette["forest"].def_bonus == 1
+    assert palette["mountain"].cost_for("mounted") >= 99   # horses can't climb
+
+
+def test_adding_a_terrain_makes_it_a_brush():
+    """The reported case: an indoor Floor tile at 0/0/0."""
+    cid = make_chapter()
+    r = client.post(f"/chapter/{cid}/terrain",
+                    data={"t_name": "Floor", "t_def": "0", "t_avo": "0",
+                          "t_heal": "0", "t_cost": "1"})
+    assert r.status_code == 302
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "terrain:floor" in body
+    with webapp.app.app_context():
+        t = webapp.terrain_types()["floor"]
+    assert (t.def_bonus, t.avo_bonus, t.heal_pct) == (0, 0, 0)
+    assert t.cost_for("foot") == 1
+
+
+def test_a_custom_terrain_can_be_painted_and_reloads_with_its_numbers():
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "Rubble", "t_def": "2", "t_avo": "15",
+                      "t_cost": "3"})
+    html = paint(cid, 2, 3, "terrain:rubble")
+    assert "rubble" in html and "marked" in html
+    with webapp.app.app_context():
+        grid = webapp.load_grid(cid)
+    t = grid.terrain((2, 3))
+    assert t.name == "rubble" and t.def_bonus == 2 and t.avo_bonus == 15
+    assert t.cost_for("foot") == 3
+
+
+def test_terrain_names_are_slugified_so_they_survive_as_css_classes():
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain", data={"t_name": "  Stone Floor! "})
+    with webapp.app.app_context():
+        assert "stone-floor" in webapp.terrain_types()
+
+
+def test_impassable_and_per_class_blocks_round_trip():
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "chasm", "t_impassable": "on"})
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "stairs", "t_cost": "2", "t_no_mounted": "on"})
+    with webapp.app.app_context():
+        p = webapp.terrain_types()
+    assert p["chasm"].cost_for("foot") >= 99
+    assert p["stairs"].cost_for("foot") == 2
+    assert p["stairs"].cost_for("mounted") >= 99
+    assert p["stairs"].cost_for("armored") == 2
+
+
+def test_builtin_terrain_cannot_be_overwritten_from_the_editor():
+    """Rewriting `forest` would change what already-painted maps mean."""
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "forest", "t_def": "99", "t_avo": "99"})
+    with webapp.app.app_context():
+        assert webapp.terrain_types()["forest"].def_bonus == 1
+
+
+def test_deleting_a_terrain_leaves_painted_tiles_intact():
+    """Tiles keep the numbers they were painted with; the brush just goes."""
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "bog", "t_def": "1", "t_avo": "5", "t_cost": "4"})
+    paint(cid, 1, 1, "terrain:bog")
+    client.post(f"/chapter/{cid}/terrain/delete", data={"name": "bog"})
+    with webapp.app.app_context():
+        assert "bog" not in webapp.terrain_types()
+        t = webapp.load_grid(cid).terrain((1, 1))
+    assert t.name == "bog" and t.cost_for("foot") == 4
+
+
+# ------------------------------------------------------------- navigation
+def test_the_chapter_switcher_points_at_every_chapter():
+    a = make_chapter("First")
+    b = make_chapter("Second")
+    body = client.get(f"/chapter/{a}").get_data(as_text=True)
+    # A plain select that navigates -- not wrapped in a form that submits to
+    # the current URL and lands you back where you started.
+    assert f'<option value="{b}"' in body
+    assert "location.href = '/chapter/' + this.value" in body
+    assert 'name="go"' not in body
+
+
+def test_a_new_chapter_can_be_created_when_chapters_already_exist():
+    make_chapter("Existing")
+    body = client.get("/?new=1").get_data(as_text=True)
+    assert "Create chapter" in body
+    before = len(client.get("/?new=1").get_data(as_text=True))
+    assert before > 0
+    with webapp.app.app_context():
+        n = len(webapp.chapters())
+    cid = make_chapter("Another")
+    with webapp.app.app_context():
+        assert len(webapp.chapters()) == n + 1
+    assert client.get(f"/chapter/{cid}").status_code == 200
+
+
+def test_the_editor_offers_a_link_out_to_a_new_chapter():
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "New chapter" in body and "new=1" in body
+
+
+def test_deleting_a_chapter_removes_it_and_everything_on_it():
+    cid = make_chapter("Doomed")
+    paint(cid, 3, 3, "terrain:forest")
+    paint(cid, 4, 4, "enemy:", **ENEMY)
+    paint(cid, 5, 5, "player:", **PLAYER)
+    r = client.post(f"/chapter/{cid}/delete")
+    assert r.status_code == 302
+    with webapp.app.app_context():
+        c = webapp.con()
+        assert c.execute("SELECT COUNT(*) n FROM chapters WHERE id=?",
+                         (cid,)).fetchone()["n"] == 0
+        for table in ("map_tiles", "enemies", "chapter_players"):
+            assert c.execute(f"SELECT COUNT(*) n FROM {table} WHERE chapter_id=?",
+                             (cid,)).fetchone()["n"] == 0
+
+
 # ---------------------------------------------------------------- ruleset
 def set_rules(cid, **kw):
     data = {"cid": str(cid), "difficulty": "lunatic+", "mode": "classic"}

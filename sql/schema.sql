@@ -95,6 +95,25 @@ CREATE TABLE IF NOT EXISTS map_objects (
     blocks_movement INTEGER NOT NULL DEFAULT 0
 );
 
+-- The brush palette. Seeded from threat.DEFAULT_TERRAIN (builtin = 1), which
+-- is a sketch rather than a sourced table -- so user rows added here are not
+-- second-class data, they are usually *better* data: a value read off the
+-- actual game beats a value I guessed. `map_tiles` still stores its own copy
+-- of the numbers at paint time, so editing a terrain type does not silently
+-- rewrite maps you have already painted.
+CREATE TABLE IF NOT EXISTS terrain_types (
+    name        TEXT PRIMARY KEY,
+    def_bonus   INTEGER NOT NULL DEFAULT 0,
+    avo_bonus   INTEGER NOT NULL DEFAULT 0,
+    heal_pct    INTEGER NOT NULL DEFAULT 0,
+    hazard_dmg  INTEGER NOT NULL DEFAULT 0,
+    move_cost_foot    INTEGER NOT NULL DEFAULT 1,
+    move_cost_mounted INTEGER NOT NULL DEFAULT 1,
+    move_cost_armored INTEGER NOT NULL DEFAULT 1,
+    builtin     INTEGER NOT NULL DEFAULT 0,
+    sort_order  INTEGER NOT NULL DEFAULT 100
+);
+
 CREATE TABLE IF NOT EXISTS map_tiles (
     chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
     x           INTEGER NOT NULL, y INTEGER NOT NULL,
