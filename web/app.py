@@ -1,0 +1,389 @@
+"""Level editor and analysis workbench.
+
+    python3 web/app.py            # then open http://127.0.0.1:5000
+
+Everything on screen is a thin view over feaw/*. The server holds no analysis
+logic of its own; it loads a chapter out of SQLite, hands it to threat/ai/
+team/targets, and renders the answer. If a number looks wrong, it is wrong in
+the library, not here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from flask import Flask, g, redirect, render_template, request, url_for
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from feaw import ai, db, position, targets, team, threat  # noqa: E402
+from feaw.entities import Combatant, Config, Pair, Weapon  # noqa: E402
+from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
+
+DB_PATH = os.environ.get("FE13_DB", os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fe13.db"))
+
+app = Flask(__name__)
+
+TERRAINS = ["plain", "road", "forest", "thicket", "mountain", "fort",
+            "pillar", "wall", "water"]
+OBJECT_KINDS = ["village", "chest", "door", "destructible", "seize", "escape",
+                "shop", "armory", "boss_throne"]
+MOVEMENT_TYPES = ["foot", "mounted", "flying", "armored"]
+AI_MODES = ["aggressive", "stationary", "guard", "trigger"]
+LPLUS_SKILLS = ["Hawkeye", "Luna+", "Pavise+", "Aegis+", "Vantage+",
+                "Counter", "Pass"]
+
+
+# ------------------------------------------------------------------ plumbing
+def con():
+    if "con" not in g:
+        # schema.sql is idempotent, so applying it on every open keeps an
+        # existing database in step with new columns.
+        g.con = db.init_db(DB_PATH, seed=not os.path.exists(DB_PATH))
+    return g.con
+
+
+@app.teardown_appcontext
+def _close(_exc):
+    c = g.pop("con", None)
+    if c is not None:
+        c.close()
+
+
+def cfg() -> Config:
+    return db.load_config(con())
+
+
+def weapon_named(name: str) -> Weapon:
+    if not name:
+        return Weapon()
+    try:
+        return db.load_weapon(con(), name)
+    except KeyError:
+        return Weapon(name, "sword", 5, 90, 0)
+
+
+def weapon_names():
+    return [r[0] for r in con().execute(
+        "SELECT name FROM weapons ORDER BY wtype, mt")]
+
+
+def chapters():
+    return con().execute(
+        "SELECT id, number, name, width, height, deploy_slots "
+        "FROM chapters ORDER BY id").fetchall()
+
+
+def chapter_row(cid):
+    return con().execute("SELECT * FROM chapters WHERE id = ?", (cid,)).fetchone()
+
+
+# ------------------------------------------------------------- chapter load
+def load_grid(cid) -> Grid:
+    ch = chapter_row(cid)
+    grid = Grid.blank(ch["width"] or 15, ch["height"] or 10)
+    for r in con().execute("SELECT * FROM map_tiles WHERE chapter_id = ?", (cid,)):
+        grid.tiles[(r["x"], r["y"])] = DEFAULT_TERRAIN.get(
+            r["terrain"], DEFAULT_TERRAIN["plain"])
+    for r in con().execute("SELECT * FROM map_objects WHERE chapter_id = ?", (cid,)):
+        grid.objects[(r["x"], r["y"])] = MapObject(
+            kind=r["kind"], pos=(r["x"], r["y"]), label=r["label"] or "",
+            reward=r["reward"] or "", turns_until_lost=r["turns_until_lost"],
+            requires=r["requires"] or "",
+            blocks_movement=bool(r["blocks_movement"]))
+    return grid
+
+
+def _combatant(r, weapon_col="weapon_name") -> Combatant:
+    return Combatant(
+        name=r["label"] if "label" in r.keys() and r["label"] else r["name"],
+        hp_max=r["hp"] or 20, hp=r["hp"] or 20,
+        str_=r["str"] or 0, mag=r["mag"] or 0, skl=r["skl"] or 0,
+        spd=r["spd"] or 0, lck=r["lck"] or 0, def_=r["def"] or 0,
+        res=r["res"] or 0, weapon=weapon_named(r[weapon_col] or ""),
+        skills=frozenset(json.loads(r["skills"] or "[]")),
+        ranks={"sword": "A", "lance": "A", "axe": "A", "bow": "A", "tome": "A"},
+        level=r["level"] or 1, class_name=r["class_name"] or "")
+
+
+def load_enemies(cid):
+    out = []
+    for r in con().execute(
+            "SELECT e.*, e.label AS name, w.name AS weapon_name "
+            "FROM enemies e LEFT JOIN weapons w ON w.id = e.weapon_id "
+            "WHERE e.chapter_id = ? ORDER BY e.id", (cid,)):
+        out.append(EnemyOnMap(Pair(_combatant(r)), pos=(r["x"], r["y"]),
+                              mov=r["mov"] or 5,
+                              movement_type=r["movement_type"] or "foot",
+                              ai=r["ai"] or "aggressive",
+                              label=r["label"] or f"E{r['id']}"))
+    return out
+
+
+def load_players(cid):
+    out = []
+    for r in con().execute(
+            "SELECT * FROM chapter_players WHERE chapter_id = ? ORDER BY id", (cid,)):
+        lead = _combatant(r)
+        out.append(ai.UnitOnMap(Pair(lead), pos=(r["x"], r["y"]), name=r["name"]))
+    return out
+
+
+# ------------------------------------------------------------------- render
+def cell_data(cid):
+    """Everything the grid template needs, per tile."""
+    grid = load_grid(cid)
+    enemies = load_enemies(cid)
+    players = load_players(cid)
+    danger = threat.danger_map(enemies, grid)
+    epos = {e.pos: e for e in enemies}
+    ppos = {p.pos: p for p in players}
+    rows = []
+    for y in range(grid.height):
+        row = []
+        for x in range(grid.width):
+            t = (x, y)
+            terr = grid.terrain(t)
+            obj = grid.objects.get(t)
+            row.append({
+                "x": x, "y": y, "terrain": terr.name,
+                "threat": len(danger.get(t, ())),
+                "object": obj, "enemy": epos.get(t), "player": ppos.get(t),
+                "impassable": terr.cost_for("foot") >= threat.IMPASSABLE,
+            })
+        rows.append(row)
+    return grid, enemies, players, rows
+
+
+def grid_fragment(cid, tool=None, survival=None):
+    grid, enemies, players, rows = cell_data(cid)
+    return render_template("_grid.html", cid=cid, rows=rows, tool=tool,
+                           survival=survival or {},
+                           max_threat=max((c["threat"] for r in rows for c in r),
+                                          default=0))
+
+
+# -------------------------------------------------------------------- routes
+@app.route("/")
+def index():
+    chs = chapters()
+    if not chs:
+        return render_template("index.html", chapters=[], chapter=None)
+    return redirect(url_for("editor", cid=chs[0]["id"]))
+
+
+@app.route("/chapter", methods=["POST"])
+def create_chapter():
+    f = request.form
+    cur = con().execute(
+        "INSERT INTO chapters (number, name, kind, deploy_slots, width, height, "
+        "objective, turn_limit) VALUES (?,?,?,?,?,?,?,?)",
+        (f.get("number", "?"), f.get("name", "Untitled"),
+         f.get("kind", "main"), int(f.get("deploy_slots") or 12),
+         int(f.get("width") or 15), int(f.get("height") or 10),
+         f.get("objective", "rout"), None))
+    con().commit()
+    return redirect(url_for("editor", cid=cur.lastrowid))
+
+
+@app.route("/chapter/<int:cid>")
+def editor(cid):
+    return render_template("index.html", chapters=chapters(),
+                           chapter=chapter_row(cid), cid=cid,
+                           terrains=TERRAINS, object_kinds=OBJECT_KINDS,
+                           movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
+                           lplus=LPLUS_SKILLS, weapons=weapon_names(),
+                           players=load_players(cid), enemies=load_enemies(cid),
+                           grid_html=grid_fragment(cid))
+
+
+@app.route("/chapter/<int:cid>/paint", methods=["POST"])
+def paint(cid):
+    f = request.form
+    x, y = int(f["x"]), int(f["y"])
+    tool = f.get("tool", "plain")
+    kind, _, value = tool.partition(":")
+
+    if kind == "terrain":
+        con().execute("DELETE FROM map_tiles WHERE chapter_id=? AND x=? AND y=?",
+                      (cid, x, y))
+        if value != "plain":
+            t = DEFAULT_TERRAIN[value]
+            con().execute(
+                "INSERT INTO map_tiles (chapter_id,x,y,terrain,def_bonus,"
+                "avo_bonus,heal_pct,move_cost_foot,move_cost_mounted,"
+                "move_cost_armored,impassable) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (cid, x, y, value, t.def_bonus, t.avo_bonus, t.heal_pct,
+                 t.cost_for("foot"), t.cost_for("mounted"), t.cost_for("armored"),
+                 int(t.cost_for("foot") >= threat.IMPASSABLE)))
+    elif kind == "object":
+        con().execute("DELETE FROM map_objects WHERE chapter_id=? AND x=? AND y=?",
+                      (cid, x, y))
+        if value:
+            blocks = value in ("door", "destructible")
+            con().execute(
+                "INSERT INTO map_objects (chapter_id,kind,x,y,label,reward,"
+                "turns_until_lost,requires,blocks_movement) VALUES (?,?,?,?,?,?,?,?,?)",
+                (cid, value, x, y, f.get("obj_label", ""), f.get("obj_reward", ""),
+                 int(f["obj_turns"]) if f.get("obj_turns") else None,
+                 f.get("obj_requires", ""), int(blocks)))
+    elif kind == "erase":
+        for table in ("map_tiles", "map_objects", "enemies", "chapter_players"):
+            con().execute(
+                f"DELETE FROM {table} WHERE chapter_id=? AND x=? AND y=?",
+                (cid, x, y))
+    elif kind == "enemy":
+        con().execute("DELETE FROM enemies WHERE chapter_id=? AND x=? AND y=?",
+                      (cid, x, y))
+        skills = request.form.getlist("e_skills")
+        wid = con().execute("SELECT id FROM weapons WHERE name=?",
+                            (f.get("e_weapon"),)).fetchone()
+        con().execute(
+            "INSERT INTO enemies (chapter_id,label,class_name,level,hp,str,mag,"
+            "skl,spd,lck,def,res,weapon_id,x,y,mov,movement_type,ai,skills) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, f.get("e_label") or "Foe", f.get("e_class", ""),
+             int(f.get("e_level") or 1), int(f.get("e_hp") or 25),
+             int(f.get("e_str") or 10), int(f.get("e_mag") or 0),
+             int(f.get("e_skl") or 5), int(f.get("e_spd") or 5),
+             int(f.get("e_lck") or 1), int(f.get("e_def") or 5),
+             int(f.get("e_res") or 0), wid["id"] if wid else None, x, y,
+             int(f.get("e_mov") or 5), f.get("e_movement", "foot"),
+             f.get("e_ai", "aggressive"), json.dumps(skills)))
+    elif kind == "player":
+        con().execute("DELETE FROM chapter_players WHERE chapter_id=? AND x=? AND y=?",
+                      (cid, x, y))
+        con().execute(
+            "INSERT INTO chapter_players (chapter_id,name,class_name,level,hp,"
+            "str,mag,skl,spd,lck,def,res,weapon_name,mov,movement_type,x,y,skills) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, f.get("p_name") or "Unit", f.get("p_class", ""),
+             int(f.get("p_level") or 1), int(f.get("p_hp") or 20),
+             int(f.get("p_str") or 8), int(f.get("p_mag") or 0),
+             int(f.get("p_skl") or 6), int(f.get("p_spd") or 7),
+             int(f.get("p_lck") or 5), int(f.get("p_def") or 6),
+             int(f.get("p_res") or 2), f.get("p_weapon", ""),
+             int(f.get("p_mov") or 5), f.get("p_movement", "foot"),
+             x, y, "[]"))
+    con().commit()
+    return grid_fragment(cid, tool=tool)
+
+
+@app.route("/chapter/<int:cid>/analysis", methods=["POST"])
+def analysis(cid):
+    grid = load_grid(cid)
+    enemies = load_enemies(cid)
+    players = load_players(cid)
+    c = cfg()
+    if not players or not enemies:
+        return render_template("_readout.html", empty=True)
+
+    policy = ai.AIPolicy(
+        avoid_counters=bool(request.form.get("avoid_counters")),
+        damage_metric=request.form.get("damage_metric", "percent"),
+        kill_check_ignores_luna_plus=not request.form.get("scouts_luna"),
+        reads_pair_up_partner=bool(request.form.get("reads_pairup")))
+    trials = int(request.form.get("trials") or 1500)
+
+    plan = ai.plan_enemy_phase(enemies, players, grid, c, policy)
+    outcomes = ai.simulate_enemy_phase(enemies, players, grid, c, policy,
+                                       trials=trials, seed=1)
+    naive = {p.name: len(threat.attackers_of(p.pos, enemies, grid))
+             for p in players}
+
+    # Sensitivity: does the answer survive our uncertainty about the AI?
+    variants = {
+        "counter-averse": ai.AIPolicy(avoid_counters=True),
+        "absolute damage": ai.AIPolicy(damage_metric="absolute"),
+        "scouts with Luna+": ai.AIPolicy(kill_check_ignores_luna_plus=False),
+        "reads pair-up": ai.AIPolicy(reads_pair_up_partner=True),
+    }
+    base = [a.target_index for a in plan]
+    divergent = [name for name, pol in variants.items()
+                 if [a.target_index for a in
+                     ai.plan_enemy_phase(enemies, players, grid, c, pol)] != base]
+
+    pos = position.from_map_state(str(chapter_row(cid)["number"]),
+                                  int(request.form.get("turn") or 1),
+                                  players, enemies)
+    history = position.PositionStore(con()).stats(pos)
+
+    return render_template(
+        "_readout.html", plan=plan, enemies=enemies, players=players,
+        outcomes=outcomes, naive=naive, divergent=divergent, position=pos,
+        history=history, empty=False)
+
+
+@app.route("/chapter/<int:cid>/tile", methods=["POST"])
+def tile_detail(cid):
+    """Survival for the selected unit if it stood on each reachable tile."""
+    grid = load_grid(cid)
+    enemies = load_enemies(cid)
+    players = load_players(cid)
+    name = request.form.get("unit")
+    me = next((p for p in players if p.name == name), None)
+    if me is None:
+        return grid_fragment(cid)
+    mov = int(request.form.get("mov") or 5)
+    ranked = threat.safest_tiles(me.pair, me.pos, mov, enemies, grid, cfg(),
+                                 trials=300, seed=1, top=10 ** 4)
+    survival = {f"{a.tile[0]},{a.tile[1]}": a.survival for a in ranked}
+    return grid_fragment(cid, survival=survival)
+
+
+@app.route("/chapter/<int:cid>/record", methods=["POST"])
+def record(cid):
+    grid_players = load_players(cid)
+    enemies = load_enemies(cid)
+    pos = position.from_map_state(str(chapter_row(cid)["number"]),
+                                  int(request.form.get("turn") or 1),
+                                  grid_players, enemies)
+    store = position.PositionStore(con())
+    store.record(pos, request.form.get("outcome", "reset"),
+                 turns_to_clear=int(request.form["turns"])
+                 if request.form.get("turns") else None,
+                 unit_lost=request.form.get("unit_lost", ""),
+                 note=request.form.get("note", ""))
+    return render_template("_history.html", history=store.stats(pos), position=pos)
+
+
+@app.route("/chapter/<int:cid>/team", methods=["POST"])
+def team_view(cid):
+    enemies = load_enemies(cid)
+    players = load_players(cid)
+    if len(players) < 2 or not enemies:
+        return render_template("_team.html", empty=True)
+    roster = [p.pair.lead for p in players]
+    foes = [e.pair for e in enemies[:4]]        # sample the roster, not all of it
+    scored = team.rank_pairings(roster, foes, cfg(), trials=200, seed=1)
+    slots = int(request.form.get("slots")
+                or chapter_row(cid)["deploy_slots"] or 6)
+    required = [r for r in request.form.get("required", "").split(",") if r]
+    chosen = team.select_deployment(scored, slots=slots, required=required)
+    return render_template("_team.html", scored=scored[:15], chosen=chosen,
+                           slots=slots, empty=False,
+                           summary=team.deployment_summary(chosen, slots))
+
+
+@app.route("/chapter/<int:cid>/targets", methods=["POST"])
+def targets_view(cid):
+    enemies = load_enemies(cid)
+    players = load_players(cid)
+    if not players or not enemies:
+        return render_template("_targets.html", empty=True)
+    levels = int(request.form.get("levels") or 3)
+    hits = int(request.form.get("hits") or 3)
+    growths = json.loads(request.form.get("growths") or "{}") or {
+        "hp": 60, "str": 50, "mag": 20, "skl": 50, "spd": 50,
+        "lck": 45, "def": 40, "res": 25}
+    outlooks = [targets.outlook(p.pair.lead, [e.pair.lead for e in enemies],
+                                cfg(), growths, levels, hits) for p in players]
+    return render_template("_targets.html", outlooks=outlooks, levels=levels,
+                           growths=growths, empty=False)
+
+
+if __name__ == "__main__":
+    print(f"database: {DB_PATH}")
+    app.run(debug=True, port=int(os.environ.get("PORT", 5000)))

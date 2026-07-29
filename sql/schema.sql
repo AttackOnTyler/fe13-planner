@@ -1,0 +1,300 @@
+-- FE13 Lunatic+ Planner -- schema v0
+-- Two zones: REFERENCE (game data, immutable per patch) and RUN (your playthrough).
+PRAGMA foreign_keys = ON;
+
+-- =========================================================
+-- CONFIG: every tunable combat constant lives here, never in code.
+-- provenance: 'confirmed' | 'provisional' | 'calibrated'
+-- =========================================================
+CREATE TABLE IF NOT EXISTS config (
+    key         TEXT PRIMARY KEY,
+    value       REAL NOT NULL,
+    provenance  TEXT NOT NULL DEFAULT 'provisional',
+    notes       TEXT
+);
+
+-- =========================================================
+-- REFERENCE DATA
+-- =========================================================
+CREATE TABLE IF NOT EXISTS classes (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL UNIQUE,
+    tier          INTEGER NOT NULL DEFAULT 1,   -- 1 base, 2 promoted, 3 special
+    mov           INTEGER NOT NULL DEFAULT 5,
+    crit_bonus    INTEGER NOT NULL DEFAULT 0,   -- Swordmaster/Assassin etc.
+    is_mounted    INTEGER NOT NULL DEFAULT 0,
+    is_flying     INTEGER NOT NULL DEFAULT 0,
+    is_armored    INTEGER NOT NULL DEFAULT 0,
+    is_dragon     INTEGER NOT NULL DEFAULT 0,
+    is_beast      INTEGER NOT NULL DEFAULT 0,
+    -- class bases & growths (added to personal)
+    b_hp INTEGER DEFAULT 0, b_str INTEGER DEFAULT 0, b_mag INTEGER DEFAULT 0,
+    b_skl INTEGER DEFAULT 0, b_spd INTEGER DEFAULT 0, b_lck INTEGER DEFAULT 0,
+    b_def INTEGER DEFAULT 0, b_res INTEGER DEFAULT 0,
+    g_hp INTEGER DEFAULT 0, g_str INTEGER DEFAULT 0, g_mag INTEGER DEFAULT 0,
+    g_skl INTEGER DEFAULT 0, g_spd INTEGER DEFAULT 0, g_lck INTEGER DEFAULT 0,
+    g_def INTEGER DEFAULT 0, g_res INTEGER DEFAULT 0,
+    c_hp INTEGER DEFAULT 60, c_str INTEGER DEFAULT 40, c_mag INTEGER DEFAULT 40,
+    c_skl INTEGER DEFAULT 40, c_spd INTEGER DEFAULT 40, c_lck INTEGER DEFAULT 45,
+    c_def INTEGER DEFAULT 40, c_res INTEGER DEFAULT 40
+);
+
+CREATE TABLE IF NOT EXISTS weapons (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    wtype       TEXT NOT NULL,      -- sword|lance|axe|bow|tome|stave|dagger|stone|beaststone
+    rank        TEXT,               -- E..S
+    mt          INTEGER NOT NULL DEFAULT 0,
+    hit         INTEGER NOT NULL DEFAULT 0,
+    crit        INTEGER NOT NULL DEFAULT 0,
+    -- NB: Awakening removed weapon weight entirely. There is no Wt column and
+    -- no reaver weapons in FE13; attack speed is simply Speed.
+    min_range   INTEGER NOT NULL DEFAULT 1,
+    max_range   INTEGER NOT NULL DEFAULT 1,
+    uses        INTEGER,
+    price       INTEGER,
+    is_magic    INTEGER NOT NULL DEFAULT 0,   -- targets Res (incl. Levin Sword)
+    is_brave    INTEGER NOT NULL DEFAULT 0,   -- two consecutive attacks
+    effective   TEXT,               -- csv tags: mounted,armored,flying,dragon,beast
+    stat_mods   TEXT                -- json e.g. {"str":2,"spd":-1}
+);
+
+CREATE TABLE IF NOT EXISTS skills (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    kind        TEXT NOT NULL,      -- proc|passive|always_on|command
+    proc_stat   TEXT,               -- skl|lck
+    proc_div    REAL,               -- rate = proc_stat / proc_div
+    lunatic_plus INTEGER NOT NULL DEFAULT 0,  -- member of the L+ reroll pool
+    notes       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chapters (
+    id            INTEGER PRIMARY KEY,
+    number        TEXT NOT NULL,    -- 'P','1','2','PARA1','X1' ...
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'main', -- main|paralogue|xenologue
+    deploy_slots  INTEGER,
+    objective     TEXT,
+    turn_limit    INTEGER,
+    width         INTEGER, height INTEGER
+);
+
+-- Interactive map features: villages, chests, doors, breakable walls, and
+-- objective tiles. Villages/chests are what make "rush the seize point" and
+-- "clear the map" genuinely different routes.
+CREATE TABLE IF NOT EXISTS map_objects (
+    id            INTEGER PRIMARY KEY,
+    chapter_id    INTEGER NOT NULL REFERENCES chapters(id),
+    kind          TEXT NOT NULL,   -- village|chest|door|destructible|seize|escape|shop|armory|boss_throne
+    x             INTEGER NOT NULL, y INTEGER NOT NULL,
+    label         TEXT,
+    reward        TEXT,            -- item name or gold amount granted
+    turns_until_lost INTEGER,      -- raiders burn the village after N player phases
+    requires      TEXT,            -- 'door key' | 'lockpick' | 'thief' | ''
+    blocks_movement INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS map_tiles (
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    x           INTEGER NOT NULL, y INTEGER NOT NULL,
+    terrain     TEXT NOT NULL DEFAULT 'plain',
+    def_bonus   INTEGER NOT NULL DEFAULT 0,
+    avo_bonus   INTEGER NOT NULL DEFAULT 0,
+    heal_pct    INTEGER NOT NULL DEFAULT 0,
+    hazard_dmg  INTEGER NOT NULL DEFAULT 0,
+    -- Move cost is per movement class, since horses and armour cannot climb.
+    move_cost_foot    INTEGER NOT NULL DEFAULT 1,
+    move_cost_mounted INTEGER NOT NULL DEFAULT 1,
+    move_cost_armored INTEGER NOT NULL DEFAULT 1,
+    impassable  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chapter_id, x, y)
+);
+
+-- Enemy roster as shipped by the game (difficulty-scoped).
+CREATE TABLE IF NOT EXISTS enemies (
+    id          INTEGER PRIMARY KEY,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    difficulty  TEXT NOT NULL DEFAULT 'lunatic+',
+    label       TEXT,               -- 'Myrm A', 'Boss'
+    -- class_id links the reference table when known; class_name lets the
+    -- level editor record a class before anyone has entered its row.
+    class_id    INTEGER REFERENCES classes(id),
+    class_name  TEXT NOT NULL DEFAULT '',
+    level       INTEGER NOT NULL,
+    hp INTEGER, str INTEGER, mag INTEGER, skl INTEGER,
+    spd INTEGER, lck INTEGER, def INTEGER, res INTEGER,
+    weapon_id   INTEGER REFERENCES weapons(id),
+    inventory   TEXT,               -- json list of weapon ids
+    x INTEGER, y INTEGER,
+    spawn_turn  INTEGER NOT NULL DEFAULT 0,
+    mov         INTEGER NOT NULL DEFAULT 5,
+    movement_type TEXT NOT NULL DEFAULT 'foot',
+    ai          TEXT NOT NULL DEFAULT 'aggressive', -- aggressive|stationary|guard|charge_on_trigger
+    aggro_range INTEGER,
+    is_boss     INTEGER NOT NULL DEFAULT 0,
+    pair_with   INTEGER REFERENCES enemies(id),
+    fixed_skills TEXT,               -- json: class skills the enemy always has
+    skills      TEXT                 -- json: this map load's Lunatic+ draw
+);
+
+CREATE TABLE IF NOT EXISTS shop_items (
+    id          INTEGER PRIMARY KEY,
+    chapter_id  INTEGER REFERENCES chapters(id),
+    shop_kind   TEXT NOT NULL,      -- armory|vendor|merchant|anna|dlc
+    weapon_id   INTEGER REFERENCES weapons(id),
+    item_name   TEXT,               -- for non-weapon items
+    price       INTEGER NOT NULL,
+    stock       INTEGER,            -- NULL = unlimited
+    unlock_order INTEGER            -- position in the progressive unlock list
+);
+
+CREATE TABLE IF NOT EXISTS renown_rewards (
+    threshold   INTEGER PRIMARY KEY,
+    item_name   TEXT NOT NULL,
+    quantity    INTEGER NOT NULL DEFAULT 1,
+    notes       TEXT
+);
+
+-- =========================================================
+-- RUN STATE
+-- =========================================================
+CREATE TABLE IF NOT EXISTS runs (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    difficulty  TEXT NOT NULL DEFAULT 'lunatic+',
+    mode        TEXT NOT NULL DEFAULT 'classic',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    gold        INTEGER NOT NULL DEFAULT 0,
+    renown      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS run_units (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    class_id    INTEGER NOT NULL REFERENCES classes(id),
+    level       INTEGER NOT NULL DEFAULT 1,
+    exp         INTEGER NOT NULL DEFAULT 0,
+    internal_level INTEGER NOT NULL DEFAULT 0,   -- for EXP formula after promotion
+    hp INTEGER, str INTEGER, mag INTEGER, skl INTEGER,
+    spd INTEGER, lck INTEGER, def INTEGER, res INTEGER,
+    cur_hp      INTEGER,
+    -- PERSONAL growths (class growths added at runtime)
+    p_hp INTEGER DEFAULT 0, p_str INTEGER DEFAULT 0, p_mag INTEGER DEFAULT 0,
+    p_skl INTEGER DEFAULT 0, p_spd INTEGER DEFAULT 0, p_lck INTEGER DEFAULT 0,
+    p_def INTEGER DEFAULT 0, p_res INTEGER DEFAULT 0,
+    skills        TEXT,         -- json list of equipped skill names
+    weapon_ranks  TEXT,         -- json {"sword":"B","tome":"C"}
+    inventory     TEXT,         -- json list of weapon ids
+    equipped    INTEGER REFERENCES weapons(id),
+    status      TEXT NOT NULL DEFAULT 'alive',  -- alive|dead|benched|unrecruited
+    died_chapter INTEGER,
+    UNIQUE (run_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS supports (
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    unit_a      INTEGER NOT NULL REFERENCES run_units(id),
+    unit_b      INTEGER NOT NULL REFERENCES run_units(id),
+    rank        TEXT NOT NULL DEFAULT 'none',   -- none|C|B|A|S
+    points      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (run_id, unit_a, unit_b)
+);
+
+-- The L+ skill reroll: enemies draw from the pool on map load / soft reset.
+CREATE TABLE IF NOT EXISTS enemy_skill_rolls (
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    -- Every enemy and boss draws TWO skills from the pool on map load.
+    reroll_id   INTEGER NOT NULL DEFAULT 0,     -- bump on soft reset
+    enemy_id    INTEGER NOT NULL REFERENCES enemies(id),
+    skill_name  TEXT NOT NULL,
+    PRIMARY KEY (run_id, chapter_id, reroll_id, enemy_id, skill_name)
+);
+
+-- Append-only record of what actually happened.
+CREATE TABLE IF NOT EXISTS turn_log (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    reroll_id   INTEGER NOT NULL DEFAULT 0,
+    turn        INTEGER NOT NULL,
+    phase       TEXT NOT NULL,      -- player|enemy|other
+    seq         INTEGER NOT NULL,
+    actor_kind  TEXT NOT NULL,      -- unit|enemy
+    actor_id    INTEGER,
+    action      TEXT NOT NULL,      -- json {type:move/attack/stave/pair/wait,...}
+    predicted   TEXT,               -- json: sim forecast at decision time
+    observed    TEXT,               -- json: what really happened (for calibration)
+    UNIQUE (run_id, chapter_id, reroll_id, turn, phase, seq)
+);
+
+CREATE TABLE IF NOT EXISTS level_ups (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    unit_id     INTEGER NOT NULL REFERENCES run_units(id),
+    turn_log_id INTEGER REFERENCES turn_log(id),
+    from_level  INTEGER NOT NULL,
+    gains       TEXT NOT NULL       -- json {"str":1,"spd":1}
+);
+
+CREATE TABLE IF NOT EXISTS gold_ledger (
+    id          INTEGER PRIMARY KEY,
+    run_id      INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    chapter_id  INTEGER REFERENCES chapters(id),
+    delta       INTEGER NOT NULL,
+    reason      TEXT
+);
+
+-- Player units placed in the level editor (scratch, distinct from run_units).
+CREATE TABLE IF NOT EXISTS chapter_players (
+    id          INTEGER PRIMARY KEY,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    class_name  TEXT NOT NULL DEFAULT '',
+    level       INTEGER NOT NULL DEFAULT 1,
+    hp INTEGER, str INTEGER, mag INTEGER, skl INTEGER,
+    spd INTEGER, lck INTEGER, def INTEGER, res INTEGER,
+    weapon_name TEXT,
+    mov         INTEGER NOT NULL DEFAULT 5,
+    movement_type TEXT NOT NULL DEFAULT 'foot',
+    partner     TEXT NOT NULL DEFAULT '',
+    support_level TEXT NOT NULL DEFAULT 'none',
+    skills      TEXT,
+    x INTEGER, y INTEGER
+);
+
+-- =========================================================
+-- POSITION STORE
+-- Your own reset history is the dataset. A position is keyed twice: exactly,
+-- and bucketed (HP folded into fractions of max) so that tactically identical
+-- positions share statistics instead of each holding a single sample.
+-- =========================================================
+CREATE TABLE IF NOT EXISTS positions (
+    exact_hash  TEXT PRIMARY KEY,
+    bucket_hash TEXT NOT NULL,
+    chapter     TEXT NOT NULL,
+    turn        INTEGER NOT NULL,
+    phase       TEXT NOT NULL,
+    blob        TEXT NOT NULL,      -- full json, for replay and diffing
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS position_outcomes (
+    id             INTEGER PRIMARY KEY,
+    exact_hash     TEXT NOT NULL,
+    bucket_hash    TEXT NOT NULL,
+    outcome        TEXT NOT NULL,   -- cleared | unit_lost | reset | abandoned
+    turns_to_clear INTEGER,
+    unit_lost      TEXT,
+    note           TEXT,
+    recorded_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_positions_bucket ON positions(bucket_hash);
+CREATE INDEX IF NOT EXISTS idx_positions_chapter ON positions(chapter, turn);
+CREATE INDEX IF NOT EXISTS idx_outcomes_bucket ON position_outcomes(bucket_hash);
+CREATE INDEX IF NOT EXISTS idx_map_objects ON map_objects(chapter_id, kind);
+CREATE INDEX IF NOT EXISTS idx_enemies_chapter ON enemies(chapter_id, difficulty);
+CREATE INDEX IF NOT EXISTS idx_turnlog_run ON turn_log(run_id, chapter_id, turn);

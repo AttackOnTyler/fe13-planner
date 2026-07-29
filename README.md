@@ -1,0 +1,241 @@
+# FE13 Lunatic+ Planner
+
+**Running it and using it: see [QUICKSTART.md](QUICKSTART.md).** This file is
+the engineering record — what is modelled, what is sourced, and what is still
+a guess.
+
+
+A plan *verifier*, not a solver. You propose a formation; it tells you the
+probability it survives and what the bad tail looks like.
+
+```
+python3 tests/test_combat.py     # 29/29  combat, procs, dual system, EXP
+python3 tests/test_threat.py     # 19/19  movement, threat ranges, Pair Up
+python3 demo.py                  # combat scenarios + L+ skill draw sweep
+python3 tests/test_ai.py         # 16/16  AI targeting, map objects
+python3 demo_map.py              # danger overlay + safe-tile ranking
+python3 tests/test_planning.py   # 19/19  position hashing, breakpoints, team
+python3 tests/test_web.py        # 17/17  editor end-to-end
+python3 demo_ai.py               # AI targeting vs naive, switch sensitivity
+
+pip install flask
+python3 web/seed_demo.py         # a demo chapter so the editor opens on something
+python3 web/app.py               # http://127.0.0.1:5000
+```
+
+## Corrections made in v1
+
+v0 shipped with guessed constants. All of them are now sourced from Serenes
+Forest's Awakening *Calculations* and *Dual System* pages (credited to the FEA
+2ch strategy wiki). Five of my v0 defaults were **wrong**, not just unverified:
+
+| v0 (wrong) | v1 (sourced) | Why it mattered |
+|---|---|---|
+| AS = Spd − max(0, Wt − Str) | **AS = Spd** | Awakening removed weapon weight entirely. v0 slowed down every axe user for no reason. |
+| Double at ≥4 AS | **Double at ≥5 Spd** | An exact off-by-one on the most consequential threshold in the game. |
+| Triangle flat ±1 Mt / ±15 Hit | **Scales with the advantaged side's weapon rank**: E/D ±5 Hit only, C ±10 Hit, B ±10/±1, A ±15/±1 | Early-game E-rank units get no might swing at all. v0 invented damage. |
+| Dual Strike = supportSkl/2 + 10..25 | **(combined Skl / 4) + 20/30/40/50/60** | v0 badly understated it. Even an unsupported pair strikes ~26% of the time, not ~12%. |
+| Dual Guard = flat 0..20 by rank | **(combined Def *or Res*) / 4 + 0/2/5/7/10** | Res is used against magic. v0 had no stat term at all. |
+| 1 L+ skill per enemy | **2 skills per enemy and boss** | Doubles the size of the reroll space and makes lethal combos like Counter+Luna+ common. |
+
+Also corrected: hit/avoid floor the whole bracket once — `(Skl*3 + Lck)/2`, not
+`Skl*1.5 + Lck*0.5` (they disagree by a point on odd lines); terrain bonus
+applies to Res as well as Def; only **one** offensive proc fires per attack, by
+the priority Lethality > Aether > Astra > Sol > Luna > Ignis > Vengeance;
+offensive procs resolve *before* the critical triple and defensive procs
+*after*; Dual Guard is rolled when an attack lands, not before the hit check;
+Dual Strike rolls once per normal/Brave attack, capped at 4 per fight. There are
+no reaver weapons in FE13, so that code is gone.
+
+## What survives from v0
+
+The 2RN true-hit math was right and is confirmed — Awakening uses 2RN
+(Fates and Echoes do not). 75 displayed is 87.75% true. Still tested against
+200k samples.
+
+## Remaining calibration debt
+
+Exactly two entries, and both are *our* modelling choices rather than missing
+game data:
+
+- `assume.pavise_gates_on_melee` — Pavise/Pavise+ halves melee physical damage.
+- `assume.aegis_gates_on_ranged` — Aegis/Aegis+ halves magic or range 2+.
+
+The gating category (which weapon types each covers) is the uncertain part, not
+the halving itself. `turn_log.predicted` vs `turn_log.observed` exists to settle
+this from logged play.
+
+`threat.DEFAULT_TERRAIN` is a sketching convenience, not a claim about the
+game's terrain tables — override it with real per-chapter `map_tiles` rows.
+
+Not yet implemented: Miracle; enemy AI target selection (see Next).
+
+## Architecture
+
+```
+sql/schema.sql     SQLite: reference data | run state | append-only turn log
+sql/seed.sql       config constants w/ provenance, skills, weapons, renown
+feaw/rng.py        2RN true-hit math (exact + sampler)
+feaw/entities.py   Weapon / Combatant / Pair / Config + published lookup tables
+feaw/combat.py     triangle, rank bonus, procs, strike order, one engagement
+feaw/analysis.py   forecast, Monte Carlo, enemy-phase survival
+feaw/exp.py        battle EXP, Lunatic penalty, internal level, growth rolls
+feaw/pairup.py     Pair Up stat bonuses + full class modifier table
+feaw/threat.py     movement, threat ranges, danger map, safe-tile ranking
+feaw/ai.py         enemy target selection, phase planning, policy calibration
+feaw/position.py   canonical position serialisation, hashing, outcome store
+feaw/targets.py    stat breakpoints and exact binomial odds of reaching them
+feaw/team.py       pairing evaluation and deployment selection
+web/app.py         Flask + htmx level editor and analysis workbench
+feaw/db.py         loaders, L+ skill reroll
+```
+
+`combat.py` never imports `db.py`. The resolver is pure and testable; the
+database is a detail. The htmx layer will call `analysis.*` and nothing else.
+
+## The map layer (v2)
+
+`threat.py` answers the question actually asked every turn: *for each tile I
+can reach, which enemies get to me, and what are my odds of being alive at the
+end of the enemy phase?* `safest_tiles` ranks every reachable tile by simulated
+survival, breaking ties on expected HP and then on how many enemies can touch
+it — a 100% tile that eats chip damage is worse than a 100% tile nobody reaches.
+
+Modelled: per-movement-type terrain costs (fliers ignore terrain, horses and
+armour cannot climb mountains), body-blocking with allies passable and enemies
+not, **Pass**, stationary vs aggressive AI, and range-band preference — a
+Javelin user that can engage at 2 will, which denies your counter and changes
+the survival maths.
+
+Awakening has no zone of control, so movement is a plain weighted flood fill.
+
+Pair Up stat bonuses are now separate from Dual Support combat bonuses, with
+the full class modifier table. The subtle rule: the support level bonus lifts
+the *class* modifiers, so it only applies to stats that class already grants —
+an A-support Grandmaster gives +2 Str/Mag/Skl/Spd from level but nothing to
+Lck/Def/Res. Tested against Serenes' own worked example.
+
+## The AI layer (v3)
+
+**Read this before trusting `ai.py`.** Every other module is backed by
+published formulas. This one is not. Awakening's AI has never been cleanly
+datamined in public; what exists is player-observed behaviour, and the
+observers contradict each other. So `ai.py` is a *policy object with switches*
+plus a harness that fits the switches to your own logged turns.
+
+What the sources agree on:
+
+- **Kills come first**, and on Lunatic the AI *coordinates* — weaker enemies
+  reposition so a stronger one gets the kill shot. This is why "he survives
+  three hits" is not a safety margin.
+- Absent a kill, enemies pick the target they damage most, and several
+  reports say the comparison is **proportional** — 28 of 29 HP beats 40 of 50.
+- **Hit rates are largely ignored** when choosing. A 2% kill beats a 99% chip.
+  Targets at literally 0% displayed do seem to be skipped.
+- **The AI does not read your Pair Up partner.** It charges the "unarmed
+  healer" who is actually fronting a General. That makes bait a real tactic
+  and it is modelled (`reads_pair_up_partner`, default off).
+
+What the sources dispute, and is therefore a switch:
+
+| Switch | Default | The disagreement |
+|---|---|---|
+| `avoid_counters` | off | One camp says enemies prefer targets that can't retaliate; the counter-example is that Javelin and Hand Axe users close to melee and eat counters anyway. `prefer_no_counter_tiebreak` (on) is the weaker version. |
+| `kill_check_ignores_luna_plus` | on | A specific claim that the AI doesn't scout kills with Luna+, so Lunatic+ enemies *underestimate their own damage*. If true it is exploitable, which makes it worth testing first. |
+| `damage_metric` | percent | Proportional vs raw damage. |
+| `target_highest_rating_when_harmless` | on | Reportedly goes for your best unit when nothing can be hurt, denying EXP. |
+
+`ai.rank_policies` scores every switch combination against `turn_log`
+observations and tells you which reproduces your actual enemy phases. That is
+how this gets settled — not by me picking a side.
+
+`demo_ai.py` prints a **switch sensitivity table**: the same enemy phase
+planned under each disputed rule. Where the rows agree, your plan is robust to
+our ignorance. Where they diverge, that turn needs logging before you trust the
+number.
+
+The AI model also replaces the old pessimistic assumption. Naive said all five
+enemies threaten Chrom; the AI model assigns each enemy exactly one target, so
+counts move in *both* directions — fewer on the tank, more on whoever the AI
+switches to after securing a kill.
+
+## Map data — what exists and what doesn't
+
+Honest status, since this is easy to overstate:
+
+**Mechanisms: done.** Per-movement-class terrain costs, Def/Avo/heal bonuses,
+a `hazard_damage` field, and `MapObject` for villages (with a
+`turns_until_lost` burn timer), chests, doors, breakable walls, shops, and
+seize/escape/throne tiles. Closed doors and intact walls block both your
+pathing and enemy threat ranges automatically. `map_objects` and the
+per-class `move_cost_*` columns are in the schema.
+
+**Data: not done.** `threat.DEFAULT_TERRAIN` holds sketching values I chose,
+not verified Awakening terrain tables, and **zero actual chapters are
+entered** — no tile layouts, no enemy rosters, no village or chest contents.
+That is data entry, and it is the largest remaining task by hours. It is also
+the part that most benefits from being crowdsourced or scraped rather than
+typed by either of us.
+
+## The workbench (v4)
+
+`python3 web/app.py` opens a three-column editor: brushes on the left, the map
+in the middle, analysis on the right. Everything is htmx — clicking a tile
+POSTs and swaps back the redrawn grid, so there is no client-side state to
+drift out of sync with the database.
+
+**The grid cell carries two readings at once.** Its fill is how many enemies
+can reach that tile; the bar along its bottom edge is the selected unit's
+simulated survival if it stood there. Painting terrain, placing enemies with
+their Lunatic+ draw, and dropping villages or doors all write straight to
+SQLite, and the analysis panel reads back out of it. The server holds no
+analysis logic — it loads a chapter, hands it to `threat`/`ai`/`team`/
+`targets`, and renders the answer.
+
+The readout also runs the **robustness check** automatically: it re-plans the
+enemy phase under each disputed AI rule and tells you whether your plan depends
+on one. On the demo chapter it says *fragile — counter-averse changes who gets
+attacked*, which is exactly the turn worth logging.
+
+## Position store — and a correction on Stockfish
+
+Stockfish does not get win probability from recorded games; its strength is
+search plus an evaluation function. The thing that works the way you described
+is an **opening book / position explorer**: a table keyed by position holding
+what actually happened from there. That model fits Lunatic+ unusually well,
+because soft-resetting means you replay the same position dozens of times.
+Your own reset history is the dataset — nobody else's is needed.
+
+`position.py` gives a canonical, order-independent serialisation and **two**
+hashes. The exact hash is for replay. The **bucketed** hash folds HP into
+fractions of maximum, and it is the one that matters: exact HP almost never
+repeats across resets, so an exact-only index would never gather more than one
+sample per key. Bucketing makes tactically identical positions collide on
+purpose, so 24/24 and 23/24 pool their statistics while 6/24 does not.
+
+Record an attempt from the readout and the position starts answering back:
+*"11 attempts, 27% cleared, 45% lost someone (usually Lissa)."*
+
+## Stat targets and team building
+
+`targets.py` answers the question that actually drives the run: *Chrom needs 13
+Speed by Chapter 5 or the Myrmidons double him; he is on 9 with a 60% growth
+and four levels. What are the odds?* Breakpoints are knife-edged — one point of
+Speed flips being doubled — so the output is P(stat ≥ target), computed as an
+**exact binomial** over the remaining level-ups, not a simulation. Units get a
+readiness verdict: ready / borderline / behind / bench or reclass.
+
+`team.py` scores every **ordered** pairing, because the lead fights and the
+partner donates stats and Dual rates — Frederick behind Chrom is a different
+unit from Chrom behind Frederick. Weights are visible and editable; a hidden
+score you cannot argue with is useless for planning. Deployment selection is
+greedy rather than optimal matching, which is within a hair at these roster
+sizes and stays explainable.
+
+## Next
+
+1. Chapter data entry — starting with Prologue through Chapter 5, which is
+   enough to validate the whole stack against a real Lunatic+ run.
+2. htmx frontend: grid canvas, click to place, HTML fragments from
+   `analysis.*`, `threat.*` and `ai.*`.
+3. Route/shop/renown planning, then heuristic search over player phases.

@@ -1,0 +1,19 @@
+{% if empty %}
+<div class="empty">Place player units and enemies to see what stat bars this chapter sets.</div>
+{% else %}
+{% for o in outlooks %}
+<h2>{{ o.name }} <span class="pill {{ 'ok' if o.readiness > 0.85 else ('warn' if o.readiness > 0.5 else 'bad') }}">{{ o.verdict() }}</span></h2>
+<table>
+  <tr><th>Need</th><th class="num">now</th><th>Why</th><th class="num">odds</th></tr>
+  {% for b in o.breakpoints %}
+  <tr>
+    <td>{{ b.stat }} {{ b.value }}</td>
+    <td class="num {{ '' if b.met else 'bad' }}">{{ b.current }}</td>
+    <td style="color:var(--dim)">{{ b.reason }}</td>
+    <td class="num"><span class="pill {{ 'ok' if b.probability() > 0.85 else ('warn' if b.probability() > 0.5 else 'bad') }}">{{ b.verdict() }}</span></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endfor %}
+<p class="note">Odds are exact binomials over {{ levels }} level-ups at the unit's growth rates, not simulations. <strong>Critical</strong> bars are the ones that decide whether the unit gets doubled or one-rounded; clear those or bench.</p>
+{% endif %}

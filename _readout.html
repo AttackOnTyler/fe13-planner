@@ -1,0 +1,55 @@
+{% if empty %}
+<div class="empty">Place at least one player unit and one enemy, then run the analysis. Nothing is computed until there is something to compute.</div>
+{% else %}
+
+<table style="margin-top:12px">
+  <tr><th>Unit</th><th class="num">naive</th><th class="num">AI</th><th class="num">survives</th><th class="num">exp HP</th></tr>
+  {% for p in players %}{% set o = outcomes[p.name] %}
+  <tr>
+    <td>{{ p.name }}</td>
+    <td class="num" style="color:var(--dim)">{{ naive[p.name] }}</td>
+    <td class="num">{{ o.attackers }}</td>
+    <td class="num"><span class="pill {{ 'ok' if o.survival > 0.98 else ('warn' if o.survival > 0.8 else 'bad') }}">{{ (o.survival*100)|round(1) }}%</span></td>
+    <td class="num">{{ o.expected_hp|round(1) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="note"><strong>naive</strong> counts every enemy that can reach the tile; <strong>AI</strong> is how many actually choose that target. They differ in both directions.</p>
+
+<h2>Assignments</h2>
+<table>
+  <tr><th>Foe</th><th>Target</th><th class="num">from</th><th class="num">dmg</th></tr>
+  {% for a in plan %}
+  <tr>
+    <td>{{ enemies[a.enemy_index].label }}</td>
+    <td>{% if a.attacks %}{{ players[a.target_index].name }}{% else %}<span style="color:var(--dim)">holds</span>{% endif %}</td>
+    <td class="num" style="color:var(--dim)">{{ a.from_tile[0] }},{{ a.from_tile[1] }}</td>
+    <td class="num">{% if a.attacks %}{{ a.predicted_damage }}{% if a.predicted_kill %} <span class="pill bad">kill</span>{% endif %}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Robustness</h2>
+{% if divergent %}
+<p class="note"><span class="pill warn">fragile</span> These assumptions change who gets attacked: <strong>{{ divergent|join(', ') }}</strong>. The plan depends on an AI rule we have not confirmed — log this turn's real outcome before trusting the numbers above.</p>
+{% else %}
+<p class="note"><span class="pill ok">robust</span> Every disputed AI rule produces the same assignments here, so the plan does not hinge on our uncertainty about targeting.</p>
+{% endif %}
+
+<h2>Position</h2>
+<p class="note">key <code>{{ position.bucket_hash() }}</code><br>{{ history.summary() }}</p>
+<form hx-post="/chapter/{{ request.view_args['cid'] }}/record" hx-target="#history">
+  <input type="hidden" name="turn" value="{{ position.turn }}">
+  <div class="row">
+    <select name="outcome">
+      <option value="cleared">cleared</option>
+      <option value="unit_lost">lost a unit</option>
+      <option value="reset">reset</option>
+    </select>
+    <input name="turns" type="number" placeholder="turns">
+    <input name="unit_lost" placeholder="who died">
+  </div>
+  <button style="margin-top:8px">Record this attempt</button>
+</form>
+<div id="history"></div>
+{% endif %}

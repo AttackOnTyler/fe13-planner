@@ -1,0 +1,246 @@
+/* FE13 workbench.
+   Direction: a threat overlay printed on a lit map table, not a dashboard.
+   The grid cell is the hero: it carries danger count as fill and, when a unit
+   is selected, that unit's survival on the tile as an inset bar. */
+
+:root {
+  --void:  #0b0e14;
+  --panel: #141924;
+  --panel-2: #1b2130;
+  --rule:  #28304180;
+  --rule-solid: #283041;
+  --paper: #dde2ec;
+  --dim:   #77839b;
+  --steel: #79b0dc;           /* signature: cold instrument blue */
+  --steel-dim: #3d6b94;
+
+  /* Danger ramp: unthreatened -> lethal. Deliberately not a rainbow. */
+  --d0: #131a22;
+  --d1: #1d3b3a;
+  --d2: #46503a;
+  --d3: #6b5230;
+  --d4: #85402f;
+  --d5: #a02f31;
+
+  --ok:   #4fa981;
+  --warn: #cfa33c;
+  --bad:  #cf5a4c;
+
+  --sans: ui-sans-serif, "Inter", "Segoe UI", system-ui, sans-serif;
+  --cond: "Archivo Narrow", "Roboto Condensed", "Segoe UI Semibold", var(--sans);
+  --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--void);
+  color: var(--paper);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- structural labels: map-annotation register, used sparingly --------- */
+.eyebrow {
+  font-family: var(--cond);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin: 0 0 8px;
+}
+
+h1 {
+  font-family: var(--cond);
+  font-size: 17px;
+  letter-spacing: 0.05em;
+  margin: 0;
+  font-weight: 600;
+}
+
+h2 {
+  font-family: var(--cond);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--paper);
+  margin: 22px 0 8px;
+  font-weight: 600;
+}
+h2:first-child { margin-top: 0; }
+
+/* --- chrome ------------------------------------------------------------ */
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--rule-solid);
+  background: var(--panel);
+  flex-wrap: wrap;
+}
+header .spacer { flex: 1; }
+header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
+
+.workbench {
+  display: grid;
+  grid-template-columns: 258px minmax(0, 1fr) 360px;
+  gap: 1px;
+  background: var(--rule-solid);
+  min-height: calc(100vh - 46px);
+}
+.col { background: var(--void); padding: 18px; overflow-y: auto; }
+.col.tools { background: var(--panel); }
+.col.readout { background: var(--panel); }
+
+@media (max-width: 1100px) {
+  .workbench { grid-template-columns: 1fr; }
+  .col { max-height: none; }
+}
+
+/* --- the grid: signature element --------------------------------------- */
+.map { display: inline-block; border: 1px solid var(--rule-solid); line-height: 0; }
+.map-row { display: flex; }
+
+.cell {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-right: 1px solid #0b0e1466;
+  border-bottom: 1px solid #0b0e1466;
+  background: var(--d0);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: crosshair;
+  padding: 0;
+  transition: outline-color 90ms linear;
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+.cell:hover { outline-color: var(--steel); z-index: 2; }
+.cell:focus-visible { outline: 2px solid var(--steel); z-index: 3; }
+
+.t1 { background: var(--d1); } .t2 { background: var(--d2); }
+.t3 { background: var(--d3); } .t4 { background: var(--d4); }
+.t5 { background: var(--d5); }
+
+.cell.impassable {
+  background: repeating-linear-gradient(
+    45deg, #0e131b, #0e131b 3px, #182031 3px, #182031 6px);
+}
+.cell.forest::after,
+.cell.fort::after,
+.cell.mountain::after {
+  content: "";
+  position: absolute;
+  inset: auto 2px 2px auto;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: #6f7d92;
+}
+.cell.fort::after { background: var(--steel); }
+.cell.mountain::after { background: #8a7a5e; }
+
+/* Survival inset: a unit's odds on this tile, read as a rising bar. */
+.surv {
+  position: absolute;
+  left: 0; bottom: 0;
+  height: 3px;
+  background: var(--ok);
+}
+.surv.mid { background: var(--warn); }
+.surv.low { background: var(--bad); }
+
+.glyph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--cond);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.glyph.player { color: #cfe6ff; text-shadow: 0 0 6px #0b0e14; }
+.glyph.enemy  { color: #ffd9d2; text-shadow: 0 0 6px #0b0e14; }
+.glyph.object { color: #9fe3c4; font-size: 11px; }
+
+.legend {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  margin-top: 14px; font-size: 11px; color: var(--dim);
+  font-family: var(--mono);
+}
+.swatch { display: inline-block; width: 11px; height: 11px; margin-right: 5px;
+          vertical-align: -1px; border: 1px solid #0b0e14; }
+
+/* --- forms ------------------------------------------------------------- */
+fieldset { border: 1px solid var(--rule-solid); padding: 10px 11px 12px;
+           margin: 0 0 14px; border-radius: 3px; background: var(--panel-2); }
+legend { font-family: var(--cond); font-size: 10px; letter-spacing: .14em;
+         text-transform: uppercase; color: var(--dim); padding: 0 5px; }
+
+label { display: block; font-size: 11px; color: var(--dim); margin: 7px 0 3px; }
+input, select, button, textarea {
+  font-family: var(--mono); font-size: 12px;
+  background: #0e131c; color: var(--paper);
+  border: 1px solid var(--rule-solid); border-radius: 2px;
+  padding: 5px 7px; width: 100%;
+}
+input:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 2px solid var(--steel); outline-offset: 1px;
+}
+.row { display: flex; gap: 6px; }
+.row > * { flex: 1; min-width: 0; }
+
+button {
+  cursor: pointer; font-family: var(--cond); letter-spacing: .08em;
+  text-transform: uppercase; font-size: 11px; padding: 7px 10px;
+  background: #1d2634; border-color: #2f3b4f;
+}
+button:hover { background: #26334a; border-color: var(--steel); }
+button.primary { background: #1d3b56; border-color: #35618a; color: #d6ecff; }
+button.primary:hover { background: #24506f; }
+
+.toolgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.toolgrid button { padding: 6px 2px; font-size: 10px; }
+.toolgrid button[aria-pressed="true"] {
+  background: #1d3b56; border-color: var(--steel); color: #d6ecff;
+}
+
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.checks label { display: flex; align-items: center; gap: 5px; margin: 2px 0;
+                color: var(--paper); font-size: 11px; }
+.checks input { width: auto; }
+
+/* --- tables ------------------------------------------------------------ */
+table { width: 100%; border-collapse: collapse; font-family: var(--mono);
+        font-size: 11px; }
+th { text-align: left; font-family: var(--cond); font-size: 10px;
+     letter-spacing: .1em; text-transform: uppercase; color: var(--dim);
+     border-bottom: 1px solid var(--rule-solid); padding: 5px 6px 5px 0;
+     font-weight: 600; }
+td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--rule); }
+td.num { text-align: right; }
+
+.pill { display: inline-block; padding: 1px 6px; border-radius: 2px;
+        font-size: 10px; font-family: var(--cond); letter-spacing: .06em;
+        text-transform: uppercase; }
+.pill.ok   { background: #143526; color: #7fd6ab; }
+.pill.warn { background: #3a2f10; color: #e5c46b; }
+.pill.bad  { background: #3b1a17; color: #f0938a; }
+
+.note { color: var(--dim); font-size: 11px; line-height: 1.55; margin: 8px 0 0; }
+.note strong { color: var(--paper); font-weight: 600; }
+code { font-family: var(--mono); color: var(--steel); font-size: 11px;
+       word-break: break-all; }
+
+.empty { border: 1px dashed var(--rule-solid); padding: 16px; border-radius: 3px;
+         color: var(--dim); font-size: 12px; line-height: 1.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

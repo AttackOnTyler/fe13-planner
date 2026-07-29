@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lunatic+ workbench{% if chapter %} — {{ chapter['number'] }} {{ chapter['name'] }}{% endif %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<!-- htmx is vendored in web/static so the app works with no internet. -->
+<script src="{{ url_for('static', filename='htmx.min.js') }}"></script>
+</head>
+<body>
+<header>
+  <h1>Lunatic+ workbench</h1>
+  {% if chapters %}
+  <form method="get" style="width:auto" onchange="this.submit()">
+    <select name="go" onchange="location='/chapter/'+this.value">
+      {% for c in chapters %}
+      <option value="{{ c['id'] }}" {% if chapter and c['id']==chapter['id'] %}selected{% endif %}>
+        {{ c['number'] }} · {{ c['name'] }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  {% endif %}
+  <span class="spacer"></span>
+  {% if chapter %}<span class="meta">{{ chapter['width'] }}×{{ chapter['height'] }} · {{ chapter['deploy_slots'] }} slots · {{ chapter['objective'] }}</span>{% endif %}
+</header>
+
+{% if not chapter %}
+<div class="col" style="max-width:420px;margin:40px auto">
+  <p class="eyebrow">No chapters yet</p>
+  <div class="empty">A chapter is a grid plus the units on it. Give it a size and start painting terrain — nothing is locked in, and you can resize later by editing the row.</div>
+  <form method="post" action="/chapter" style="margin-top:16px">
+    <div class="row"><div><label>Number</label><input name="number" value="P" required></div>
+    <div><label>Name</label><input name="name" value="The Verge of History" required></div></div>
+    <div class="row"><div><label>Width</label><input name="width" type="number" value="15"></div>
+    <div><label>Height</label><input name="height" type="number" value="10"></div>
+    <div><label>Deploy slots</label><input name="deploy_slots" type="number" value="12"></div></div>
+    <label>Objective</label><input name="objective" value="rout">
+    <button class="primary" style="margin-top:12px">Create chapter</button>
+  </form>
+</div>
+{% else %}
+
+<div class="workbench">
+  <!-- ------------------------------------------------ tools -->
+  <div class="col tools">
+    <p class="eyebrow">Brush</p>
+    <form id="tools">
+      <input type="hidden" name="tool" id="tool" value="terrain:plain">
+      <div class="toolgrid" id="terrain-tools">
+        {% for t in terrains %}
+        <button type="button" onclick="pick(this,'terrain:{{ t }}')"
+                aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ t }}</button>
+        {% endfor %}
+        <button type="button" onclick="pick(this,'erase:')" aria-pressed="false">erase</button>
+      </div>
+
+      <fieldset style="margin-top:14px"><legend>Map object</legend>
+        <div class="row">
+          <select name="obj_kind" onchange="pickObject(this.value)">
+            {% for k in object_kinds %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="row"><div><label>Reward</label><input name="obj_reward"></div>
+        <div><label>Lost after</label><input name="obj_turns" type="number" placeholder="turns"></div></div>
+        <label>Requires</label><input name="obj_requires" placeholder="door key / lockpick">
+      </fieldset>
+
+      <fieldset><legend>Enemy template</legend>
+        <div class="row"><div><label>Label</label><input name="e_label" value="Barb"></div>
+        <div><label>Lv</label><input name="e_level" type="number" value="3"></div></div>
+        <div class="row"><div><label>HP</label><input name="e_hp" type="number" value="25"></div>
+        <div><label>Str</label><input name="e_str" type="number" value="13"></div>
+        <div><label>Mag</label><input name="e_mag" type="number" value="0"></div></div>
+        <div class="row"><div><label>Skl</label><input name="e_skl" type="number" value="6"></div>
+        <div><label>Spd</label><input name="e_spd" type="number" value="6"></div>
+        <div><label>Lck</label><input name="e_lck" type="number" value="1"></div></div>
+        <div class="row"><div><label>Def</label><input name="e_def" type="number" value="5"></div>
+        <div><label>Res</label><input name="e_res" type="number" value="0"></div>
+        <div><label>Mov</label><input name="e_mov" type="number" value="5"></div></div>
+        <label>Weapon</label>
+        <select name="e_weapon">{% for w in weapons %}<option {% if w=='Iron Axe' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select>
+        <div class="row"><div><label>Moves like</label>
+          <select name="e_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div>
+        <div><label>AI</label>
+          <select name="e_ai">{% for m in ai_modes %}<option>{{ m }}</option>{% endfor %}</select></div></div>
+        <label>Lunatic+ draw (pick the two it rolled)</label>
+        <div class="checks">
+          {% for s in lplus %}<label><input type="checkbox" name="e_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
+        </div>
+        <button type="button" style="margin-top:9px" onclick="pick(null,'enemy:')">Place enemies</button>
+      </fieldset>
+
+      <fieldset><legend>Player unit</legend>
+        <div class="row"><div><label>Name</label><input name="p_name" value="Chrom"></div>
+        <div><label>Lv</label><input name="p_level" type="number" value="1"></div></div>
+        <label>Class</label><input name="p_class" value="Lord">
+        <div class="row"><div><label>HP</label><input name="p_hp" type="number" value="20"></div>
+        <div><label>Str</label><input name="p_str" type="number" value="7"></div>
+        <div><label>Mag</label><input name="p_mag" type="number" value="0"></div></div>
+        <div class="row"><div><label>Skl</label><input name="p_skl" type="number" value="6"></div>
+        <div><label>Spd</label><input name="p_spd" type="number" value="7"></div>
+        <div><label>Lck</label><input name="p_lck" type="number" value="6"></div></div>
+        <div class="row"><div><label>Def</label><input name="p_def" type="number" value="6"></div>
+        <div><label>Res</label><input name="p_res" type="number" value="1"></div>
+        <div><label>Mov</label><input name="p_mov" type="number" value="5"></div></div>
+        <label>Weapon</label>
+        <select name="p_weapon">{% for w in weapons %}<option {% if w=='Bronze Sword' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select>
+        <button type="button" style="margin-top:9px" onclick="pick(null,'player:')">Place units</button>
+      </fieldset>
+    </form>
+  </div>
+
+  <!-- ------------------------------------------------ map -->
+  <div class="col">
+    <p class="eyebrow">Click a tile to apply the current brush</p>
+    <div id="grid">{{ grid_html|safe }}</div>
+
+    <div class="legend">
+      <span><span class="swatch" style="background:var(--d0)"></span>0 threats</span>
+      <span><span class="swatch" style="background:var(--d2)"></span>2</span>
+      <span><span class="swatch" style="background:var(--d4)"></span>4</span>
+      <span><span class="swatch" style="background:var(--d5)"></span>5+</span>
+      <span>bar along the bottom = survival if the selected unit stood there</span>
+    </div>
+
+    <h2>Tile survey</h2>
+    <form hx-post="/chapter/{{ cid }}/tile" hx-target="#grid" class="row">
+      <select name="unit">{% for p in players %}<option>{{ p.name }}</option>{% endfor %}</select>
+      <input name="mov" type="number" value="5" title="movement">
+      <button>Survey reachable tiles</button>
+    </form>
+    <p class="note">Ranks every tile the unit can reach by simulated end-of-enemy-phase survival, then draws the result straight onto the map.</p>
+  </div>
+
+  <!-- ------------------------------------------------ readout -->
+  <div class="col readout">
+    <h2>Enemy phase</h2>
+    <form hx-post="/chapter/{{ cid }}/analysis" hx-target="#readout">
+      <div class="row"><div><label>Turn</label><input name="turn" type="number" value="1"></div>
+      <div><label>Trials</label><input name="trials" type="number" value="1500"></div></div>
+      <label>AI assumptions <span style="color:var(--dim)">(disputed — see README)</span></label>
+      <div class="checks">
+        <label><input type="checkbox" name="avoid_counters"> avoids counters</label>
+        <label><input type="checkbox" name="scouts_luna"> scouts w/ Luna+</label>
+        <label><input type="checkbox" name="reads_pairup"> reads pair-up</label>
+        <label><select name="damage_metric"><option value="percent">% damage</option><option value="absolute">raw damage</option></select></label>
+      </div>
+      <button class="primary" style="margin-top:10px">Run analysis</button>
+    </form>
+    <div id="readout"></div>
+
+    <h2>Team</h2>
+    <form hx-post="/chapter/{{ cid }}/team" hx-target="#team" class="row">
+      <input name="slots" type="number" value="{{ chapter['deploy_slots'] or 6 }}" title="deploy slots">
+      <input name="required" placeholder="always field (comma sep)">
+      <button>Build</button>
+    </form>
+    <div id="team"></div>
+
+    <h2>Stat targets</h2>
+    <form hx-post="/chapter/{{ cid }}/targets" hx-target="#targets" class="row">
+      <input name="levels" type="number" value="3" title="levels available">
+      <input name="hits" type="number" value="3" title="hits to survive">
+      <button>Check</button>
+    </form>
+    <div id="targets"></div>
+  </div>
+</div>
+
+<script>
+function pick(btn, tool) {
+  document.getElementById('tool').value = tool;
+  document.querySelectorAll('#terrain-tools button').forEach(function (b) {
+    b.setAttribute('aria-pressed', String(b === btn));
+  });
+}
+function pickObject(kind) { pick(null, 'object:' + kind); }
+</script>
+{% endif %}
+</body>
+</html>
