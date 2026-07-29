@@ -261,6 +261,31 @@ def ensure_builtin_terrain(con: sqlite3.Connection) -> None:
             con.execute("UPDATE terrain_types SET color = ?, pattern = ? "
                         "WHERE name = ? AND builtin = 1 AND color IS NULL",
                         (color, pattern, name))
+    backfill_terrain_colors(con)
+
+
+def backfill_terrain_colors(con: sqlite3.Connection) -> List[str]:
+    """Give a colour to any terrain that has none, and say which it touched.
+
+    Terrains added before the colour columns arrived would otherwise render as
+    nothing at all -- the generated stylesheet skips rows with a null colour,
+    so a tile you painted looks identical to bare ground. Runs on every open.
+    """
+    # `plain` is the absence of terrain and deliberately has no marker, so it
+    # stays colourless rather than generating a rule that can never match.
+    colorless = {n for n, (c, _) in BUILTIN_TERRAIN_STYLE.items() if c is None}
+    done: List[str] = []
+    for r in con.execute("SELECT name FROM terrain_types WHERE color IS NULL "
+                         "ORDER BY builtin DESC, sort_order, name").fetchall():
+        if r["name"] in colorless:
+            continue
+        taken = [x["color"] for x in
+                 con.execute("SELECT color FROM terrain_types "
+                             "WHERE color IS NOT NULL")]
+        con.execute("UPDATE terrain_types SET color = ? WHERE name = ?",
+                    (auto_terrain_color(r["name"], taken), r["name"]))
+        done.append(r["name"])
+    return done
 
 
 def terrain_styles(con: sqlite3.Connection) -> List[Dict[str, str]]:

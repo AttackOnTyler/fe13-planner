@@ -20,11 +20,27 @@
       <button class="primary" style="margin-top:10px">Run analysis</button>
     </form>
     <p class="note">Read it in order: <strong>survives</strong> (anything under ~98% is a unit you can lose), <strong>naive vs AI</strong> (where they differ the AI is concentrating fire), <strong>assignments</strong>, then <strong>robustness</strong>.</p>
+    <p class="note">This answers <em>given where everyone stands, what reaches me</em>. If every enemy is stationary and out of range — a boss on a throne — it correctly has nothing to report. Use the attack forecast below for your own turn.</p>
+
+    <h2>Attack forecast</h2>
+    <form hx-post="{{ url_for('forecast_view', cid=cid) }}" hx-target="#forecast">
+      <label>Attacker</label>
+      <select name="attacker">{% for p in players %}<option>{{ p.name }}</option>{% endfor %}</select>
+      <label>Target</label>
+      <select name="defender">{% for e in enemies %}<option>{{ e.label }}</option>{% endfor %}</select>
+      <div class="row">
+        <div><label>Range</label><input name="range" type="number" value="1" min="1" max="3"></div>
+        <div><label>Trials</label><input name="trials" type="number" value="2000"></div>
+      </div>
+      <button class="primary" style="margin-top:10px">Forecast</button>
+    </form>
+    <p class="note">One engagement, your phase — the question the enemy-phase readout cannot answer.</p>
   </div>
   <div class="panel wide">
     <div id="readout">
       <div class="empty">Run the analysis to see survival, assignments and the robustness check. Nothing is computed until you ask.</div>
     </div>
+    <div id="forecast"></div>
   </div>
 </div>
 {% endblock %}

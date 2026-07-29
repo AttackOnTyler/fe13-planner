@@ -1,0 +1,61 @@
+{% if empty %}
+<div class="empty">Place at least one player unit and one enemy. A forecast is one engagement between two specific units, so there is nothing to forecast until both exist.</div>
+{% else %}
+<h2>{{ me.name }} → {{ foe.label }}{% if rng > 1 %} at range {{ rng }}{% endif %}</h2>
+
+<table>
+  <tr><th></th><th class="num">hit</th><th class="num">true hit</th><th class="num">dmg</th><th class="num">crit</th><th class="num">×2</th></tr>
+  <tr>
+    <td>{{ me.name }}</td>
+    <td class="num" style="color:var(--dim)">{{ fc.displayed_hit }}</td>
+    <td class="num">{{ (fc.true_hit*100)|round(1) }}%</td>
+    <td class="num">{{ fc.damage_per_hit }}</td>
+    <td class="num">{{ fc.displayed_crit }}</td>
+    <td class="num">{{ 'yes' if fc.attacker_doubles else '—' }}</td>
+  </tr>
+  <tr>
+    <td>{{ foe.label }} <span style="color:var(--dim)">counter</span></td>
+    {% if fc.defender_counters %}
+    <td class="num" style="color:var(--dim)">{{ fc.counter_displayed_hit }}</td>
+    <td class="num">{{ (fc.counter_true_hit*100)|round(1) }}%</td>
+    <td class="num">{{ fc.counter_damage }}</td>
+    <td class="num">{{ fc.counter_displayed_crit }}</td>
+    <td class="num">{{ 'yes' if fc.defender_doubles else '—' }}</td>
+    {% else %}
+    <td class="num" colspan="5" style="color:var(--dim)">cannot counter at this range</td>
+    {% endif %}
+  </tr>
+</table>
+<p class="note"><strong>hit</strong> is what the game shows you; <strong>true hit</strong> is what actually happens, because Awakening rolls 2RN — 75 displayed is 87.75% true. Planning off the displayed number makes every survival estimate pessimistic.</p>
+
+<h2>Over {{ out.trials }} trials</h2>
+<table>
+  <tr>
+    <td>{{ foe.label }} dies</td>
+    <td class="num"><span class="pill {{ 'ok' if out.p_defender_dies > 0.95 else ('warn' if out.p_defender_dies > 0.6 else 'bad') }}">{{ (out.p_defender_dies*100)|round(1) }}%</span></td>
+  </tr>
+  <tr>
+    <td>{{ me.name }} dies</td>
+    <td class="num"><span class="pill {{ 'ok' if out.p_attacker_dies < 0.005 else ('warn' if out.p_attacker_dies < 0.05 else 'bad') }}">{{ (out.p_attacker_dies*100)|round(2) }}%</span></td>
+  </tr>
+  <tr><td>{{ me.name }} HP after</td>
+    <td class="num">{{ out.attacker_hp_mean|round(1) }} <span style="color:var(--dim)">worst 5%: {{ out.attacker_hp_p5 }} · min {{ out.attacker_hp_min }}</span></td></tr>
+  <tr><td>Dual Strike / Guard fired</td>
+    <td class="num" style="color:var(--dim)">{{ (out.p_dual_strike*100)|round|int }}% / {{ (out.p_dual_guard*100)|round|int }}%</td></tr>
+</table>
+<p class="note">The <strong>worst 5%</strong> column is the one that ends runs. A 2% chance of dying is a reset every fifty attempts, and you will make that attack more than fifty times over a Lunatic run.</p>
+
+<h2>If it survives and hits back</h2>
+<p class="note">
+  {% if back.damage_per_hit == 0 %}
+  {{ foe.label }} cannot hurt {{ me.name }} at all — 0 damage per hit.
+  {% else %}
+  On the enemy phase {{ foe.label }} attacking {{ me.name }} deals
+  <strong>{{ back.damage_per_hit }}</strong>{% if back.attacker_doubles %} twice{% endif %}
+  at <strong>{{ (back.true_hit*100)|round(1) }}%</strong> true hit{% if back.displayed_crit %},
+  crit {{ back.displayed_crit }}{% endif %}.
+  {% endif %}
+  This is the single fight only — the enemy-phase readout is what accounts for
+  everything else that can reach you.
+</p>
+{% endif %}

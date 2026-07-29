@@ -352,6 +352,23 @@ def test_named_terrains_get_a_sensible_colour_hint():
     assert feawdb.auto_terrain_color("floor", taken=["#b08d5e"]) != "#b08d5e"
 
 
+def test_terrains_added_before_the_colour_columns_get_backfilled():
+    """Otherwise a tile you painted renders identically to bare ground."""
+    from feaw import db as feawdb
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain", data={"t_name": "altar"})
+    with webapp.app.app_context():
+        c = webapp.con()
+        c.execute("UPDATE terrain_types SET color = NULL WHERE name = 'altar'")
+        c.commit()
+        assert "altar" not in {s["name"] for s in feawdb.terrain_styles(c)}
+        assert feawdb.backfill_terrain_colors(c) == ["altar"]
+        styles = {s["name"]: s for s in feawdb.terrain_styles(c)}
+        # `plain` has no marker by design and must stay colourless.
+        assert "plain" not in styles
+    assert styles["altar"]["color"].startswith("#")
+
+
 def test_editing_a_terrain_keeps_the_colour_it_already_had():
     from feaw import db as feawdb
     cid = make_chapter()
@@ -443,6 +460,101 @@ def test_the_unit_skill_picker_is_offered_and_excludes_lunatic_plus_skills():
     assert 'name="p_skills"' in body
     assert 'value="Sol"' in body
     assert 'name="p_skills" value="Vantage+"' not in body
+
+
+# --------------------------------------------------------------- bucket fill
+def test_fill_paints_every_tile_at_once():
+    """625 clicks for a 25x25 map is an endurance test, not data entry."""
+    cid = make_chapter(w=9, h=6)
+    client.post(f"/chapter/{cid}/fill", data={"tool": "terrain:forest"})
+    with webapp.app.app_context():
+        n = webapp.con().execute(
+            "SELECT COUNT(*) c FROM map_tiles WHERE chapter_id=?",
+            (cid,)).fetchone()["c"]
+        grid = webapp.load_grid(cid)
+    assert n == 9 * 6
+    assert grid.terrain((0, 0)).name == "forest"
+    assert grid.terrain((8, 5)).def_bonus == 1
+
+
+def test_filling_with_plain_clears_the_map():
+    """`plain` is the absence of a row, so filling with it means clear all."""
+    cid = make_chapter(w=5, h=5)
+    client.post(f"/chapter/{cid}/fill", data={"tool": "terrain:mountain"})
+    client.post(f"/chapter/{cid}/fill", data={"tool": "terrain:plain"})
+    with webapp.app.app_context():
+        n = webapp.con().execute(
+            "SELECT COUNT(*) c FROM map_tiles WHERE chapter_id=?",
+            (cid,)).fetchone()["c"]
+    assert n == 0
+
+
+def test_fill_works_with_a_custom_terrain_and_leaves_units_alone():
+    cid = make_chapter(w=6, h=4)
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "floor", "t_cost": "1"})
+    paint(cid, 2, 2, "player:", **PLAYER)
+    client.post(f"/chapter/{cid}/fill", data={"tool": "terrain:floor"})
+    with webapp.app.app_context():
+        grid = webapp.load_grid(cid)
+        players = webapp.load_players(cid)
+    assert grid.terrain((3, 1)).name == "floor"
+    assert len(players) == 1 and players[0].pos == (2, 2)
+
+
+# --------------------------------------------------------- moving your units
+def test_placing_a_unit_again_moves_it_rather_than_cloning_it():
+    """Repositioning was the only way to try a formation, and it duplicated."""
+    cid = make_chapter()
+    paint(cid, 5, 5, "player:", **PLAYER)
+    paint(cid, 8, 3, "player:", **PLAYER)          # same name, new tile
+    with webapp.app.app_context():
+        players = webapp.load_players(cid)
+    assert len(players) == 1
+    assert players[0].name == "Chrom" and players[0].pos == (8, 3)
+
+
+def test_a_different_unit_still_gets_its_own_slot():
+    cid = make_chapter()
+    paint(cid, 5, 5, "player:", **PLAYER)
+    paint(cid, 6, 5, "player:", **{**PLAYER, "p_name": "Robin"})
+    with webapp.app.app_context():
+        names = sorted(p.name for p in webapp.load_players(cid))
+    assert names == ["Chrom", "Robin"]
+
+
+# ------------------------------------------------------------ attack forecast
+def test_forecast_answers_the_player_phase_question():
+    """The enemy-phase readout is silent when the only enemy cannot reach you."""
+    cid = make_chapter()
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    paint(cid, 5, 5, "player:", **PLAYER)
+    body = client.post(f"/chapter/{cid}/forecast",
+                       data={"attacker": "Chrom", "defender": "Barb",
+                             "range": "1", "trials": "300"}).get_data(as_text=True)
+    assert "Chrom" in body and "Barb" in body
+    assert "true hit" in body and "dies" in body
+
+
+def test_forecast_is_honest_when_there_is_nothing_to_forecast():
+    cid = make_chapter()
+    body = client.post(f"/chapter/{cid}/forecast", data={}).get_data(as_text=True)
+    assert "nothing to forecast" in body
+
+
+def test_a_stationary_boss_out_of_range_still_forecasts():
+    """Premonition: one stationary boss, Mov 0, nothing in reach."""
+    cid = make_chapter(w=20, h=10)
+    paint(cid, 18, 2, "enemy:", **{**ENEMY, "e_label": "Validar", "e_mov": "0",
+                                   "e_ai": "stationary", "e_hp": "39"})
+    paint(cid, 1, 4, "player:", **PLAYER)
+    readout = client.post(f"/chapter/{cid}/analysis",
+                          data={"turn": "1", "trials": "200"}).get_data(as_text=True)
+    assert "100.0%" in readout            # correct, and useless on its own
+    body = client.post(f"/chapter/{cid}/forecast",
+                       data={"attacker": "Chrom", "defender": "Validar",
+                             "trials": "300"}).get_data(as_text=True)
+    assert "Validar" in body and "trials" in body
 
 
 # ------------------------------------------------------------ sections/modals

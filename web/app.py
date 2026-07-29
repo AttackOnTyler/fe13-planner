@@ -17,7 +17,8 @@ from flask import Flask, g, redirect, render_template, request, url_for
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from feaw import ai, db, position, targets, team, threat  # noqa: E402
+from feaw import ai, analysis as fanalysis, db, position, targets  # noqa: E402
+from feaw import team, threat  # noqa: E402
 from feaw.entities import (DIFFICULTIES, MODES, Combatant, Config,  # noqa: E402
                            Pair, Ruleset, Weapon)
 from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
@@ -371,8 +372,14 @@ def paint(cid):
              int(f.get("e_mov") or 5), f.get("e_movement", "foot"),
              f.get("e_ai", "aggressive"), json.dumps(skills)))
     elif kind == "player":
-        con().execute("DELETE FROM chapter_players WHERE chapter_id=? AND x=? AND y=?",
-                      (cid, x, y))
+        # Delete by NAME as well as by tile, so placing Chrom somewhere else
+        # moves him instead of producing a second Chrom. There is only one of
+        # each character, and repositioning was the only way to try a
+        # formation -- which quietly doubled your roster every time.
+        con().execute(
+            "DELETE FROM chapter_players WHERE chapter_id=? "
+            "AND (name=? OR (x=? AND y=?))",
+            (cid, f.get("p_name") or "Unit", x, y))
         con().execute(
             "INSERT INTO chapter_players (chapter_id,name,class_name,level,hp,"
             "str,mag,skl,spd,lck,def,res,weapon_name,mov,movement_type,x,y,skills) "
@@ -389,6 +396,66 @@ def paint(cid):
     return grid_fragment(cid, tool=tool)
 
 
+@app.route("/chapter/<int:cid>/fill", methods=["POST"])
+def fill_map(cid):
+    """Flood the whole grid with one terrain. Painting 625 tiles by hand is
+    not data entry, it is an endurance test -- lay the base down, then paint
+    the exceptions over it."""
+    ch = chapter_row(cid)
+    tool = request.form.get("tool", "")
+    kind, _, value = tool.partition(":")
+    palette = terrain_types()
+    if kind != "terrain" or value not in palette:
+        return grid_fragment(cid, tool=tool)
+
+    c = con()
+    c.execute("DELETE FROM map_tiles WHERE chapter_id = ?", (cid,))
+    if value != "plain":
+        # `plain` is the absence of a row, so filling with it is just the
+        # delete above -- which doubles as "clear all terrain".
+        t = palette[value]
+        blocked = int(t.cost_for("foot") >= threat.IMPASSABLE)
+        c.executemany(
+            "INSERT INTO map_tiles (chapter_id,x,y,terrain,def_bonus,avo_bonus,"
+            "heal_pct,hazard_dmg,move_cost_foot,move_cost_mounted,"
+            "move_cost_armored,impassable) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(cid, x, y, value, t.def_bonus, t.avo_bonus, t.heal_pct,
+              t.hazard_damage, t.cost_for("foot"), t.cost_for("mounted"),
+              t.cost_for("armored"), blocked)
+             for y in range(ch["height"] or 10) for x in range(ch["width"] or 15)])
+    c.commit()
+    return grid_fragment(cid, tool=tool)
+
+
+@app.route("/chapter/<int:cid>/forecast", methods=["POST"])
+def forecast_view(cid):
+    """One engagement, player phase: if I attack that, what happens?
+
+    The enemy-phase readout answers "given where I stand, what reaches me".
+    It is silent on the question you actually ask on your own turn, and on a
+    map whose only enemy is a stationary boss it has nothing to say at all.
+    """
+    players = load_players(cid)
+    enemies = load_enemies(cid)
+    if not players or not enemies:
+        return render_template("_forecast.html", empty=True)
+    c = cfg()
+    me = next((p for p in players if p.name == request.form.get("attacker")),
+              players[0])
+    foe = next((e for e in enemies if e.label == request.form.get("defender")),
+               enemies[0])
+    rng = int(request.form.get("range") or 1)
+    fc = fanalysis.forecast(me.pair, foe.pair, c, attack_range=rng)
+    out = fanalysis.montecarlo(me.pair, foe.pair, c,
+                              trials=int(request.form.get("trials") or 2000),
+                              seed=1)
+    # The same fight from the other side, which is what the enemy phase will
+    # actually roll if the target survives and can reach you.
+    back = fanalysis.forecast(foe.pair, me.pair, c, attack_range=rng)
+    return render_template("_forecast.html", empty=False, fc=fc, out=out,
+                           back=back, me=me, foe=foe, rng=rng)
+
+
 @app.route("/chapter/<int:cid>/analysis", methods=["GET", "POST"])
 def analysis(cid):
     # GET renders the section page; POST returns the readout fragment htmx
@@ -396,7 +463,8 @@ def analysis(cid):
     # the thing that computes it cannot drift apart.
     if request.method == "GET":
         return render_template("analysis.html", **page_context(cid, "analysis"),
-                               players=load_players(cid))
+                               players=load_players(cid),
+                               enemies=load_enemies(cid))
     grid = load_grid(cid)
     enemies = load_enemies(cid)
     players = load_players(cid)

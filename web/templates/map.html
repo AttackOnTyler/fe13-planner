@@ -47,6 +47,9 @@
       </div>
 
       <div class="placers">
+        <button type="button" hx-post="/chapter/{{ cid }}/fill"
+                hx-include="#tools" hx-target="#grid"
+                hx-confirm="Fill every tile with the selected terrain? This replaces all terrain on the map.">Fill map</button>
         <button type="button" class="primary" onclick="openDlg('dlg-object')">Map object…</button>
         <button type="button" class="primary" onclick="openDlg('dlg-enemy')">Enemy…</button>
         <button type="button" class="primary" onclick="openDlg('dlg-player')">Player unit…</button>
