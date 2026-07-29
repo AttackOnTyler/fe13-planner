@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lunatic+ workbench{% if chapter %} — {{ chapter['number'] }} {{ chapter['name'] }}{% endif %}{% if section and section != 'map' %} · {{ section }}{% endif %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<!-- htmx is vendored in web/static so the app works with no internet. -->
+<script src="{{ url_for('static', filename='htmx.min.js') }}"></script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header>
+  <h1>Lunatic+ workbench</h1>
+  {% if chapters %}
+  <!-- Plain select, no wrapping form. It used to sit inside a
+       <form method="get" onchange="this.submit()">, and because change events
+       bubble, the form submitted to the current URL at the same moment the
+       select tried to navigate -- so switching chapters just reloaded the one
+       you were already on. -->
+  <select class="chapter-switch" aria-label="chapter"
+          onchange="location.href = '/chapter/' + this.value">
+    {% for c in chapters %}
+    <option value="{{ c['id'] }}" {% if chapter and c['id']==chapter['id'] %}selected{% endif %}>
+      {{ c['number'] }} · {{ c['name'] }}</option>
+    {% endfor %}
+  </select>
+  <a class="btnlink" href="{{ url_for('index', new=1) }}">+ New chapter</a>
+  {% endif %}
+  {% if chapter %}
+  <form method="post" action="/run" class="ruleset" onchange="this.submit()">
+    <input type="hidden" name="cid" value="{{ cid }}">
+    <select name="difficulty" title="difficulty of this playthrough">
+      {% for d in difficulties %}
+      <option value="{{ d }}" {% if d == rules.difficulty %}selected{% endif %}>{{ d }}</option>
+      {% endfor %}
+    </select>
+    <select name="mode" title="Classic loses units permanently">
+      {% for m in modes %}
+      <option value="{{ m }}" {% if m == rules.mode %}selected{% endif %}>{{ m }}</option>
+      {% endfor %}
+    </select>
+    <label class="inline"><input type="checkbox" name="dlc_owned" {% if rules.dlc_owned %}checked{% endif %}> DLC</label>
+  </form>
+  {% endif %}
+  <span class="spacer"></span>
+  {% if chapter %}<span class="meta">{{ chapter['width'] }}×{{ chapter['height'] }} · {{ chapter['deploy_slots'] }} slots · {{ chapter['objective'] }}</span>{% endif %}
+</header>
+
+{% if chapter %}
+<nav class="sections" aria-label="sections">
+  {% for key, label, href in [
+       ('map',      'Map',          url_for('editor', cid=cid)),
+       ('analysis', 'Enemy phase',  url_for('analysis', cid=cid)),
+       ('team',     'Team',         url_for('team_view', cid=cid)),
+       ('targets',  'Stat targets', url_for('targets_view', cid=cid))] %}
+  <a href="{{ href }}" {% if section == key %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+
+{% block body %}{% endblock %}
+</body>
+</html>

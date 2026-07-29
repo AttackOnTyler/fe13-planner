@@ -6,7 +6,7 @@ import os
 import random
 import re
 import sqlite3
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from .entities import Combatant, Config, Ruleset, Weapon
 
@@ -27,6 +27,9 @@ def connect(path: str = "fe13.db") -> sqlite3.Connection:
 # rewrite history, and do not remove entries.
 MIGRATIONS = [
     ("runs", "dlc_owned", "INTEGER NOT NULL DEFAULT 0"),
+    ("terrain_types", "color", "TEXT"),
+    ("terrain_types", "pattern", "TEXT NOT NULL DEFAULT 'solid'"),
+    ("weapons", "builtin", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 
@@ -86,6 +89,63 @@ def load_weapon(con: sqlite3.Connection, name: str) -> Weapon:
     )
 
 
+WEAPON_TYPES = ("sword", "lance", "axe", "bow", "tome", "stave", "dagger",
+                "stone", "beaststone")
+WEAPON_RANKS = ("E", "D", "C", "B", "A", "S")
+EFFECTIVE_TAGS = ("mounted", "armored", "flying", "dragon", "beast")
+
+
+def add_weapon(con: sqlite3.Connection, name: str, *, wtype: str = "sword",
+               rank: str = "E", mt: int = 0, hit: int = 0, crit: int = 0,
+               min_range: int = 1, max_range: int = 1,
+               is_magic: bool = False, is_brave: bool = False,
+               effective: Sequence[str] = ()) -> str:
+    """Add or edit a weapon. Builtins are read-only, as with terrain.
+
+    The seeded 23 are a starter list, not the armoury -- Chrom's Rapier is not
+    among them. Rather than ship guessed numbers, this lets you copy what the
+    game's own weapon screen says, which is a better source than I am.
+    """
+    name = " ".join(name.split()).strip()
+    if not name:
+        raise ValueError("weapon needs a name")
+    row = con.execute("SELECT builtin FROM weapons WHERE name = ?",
+                      (name,)).fetchone()
+    if row is not None and row["builtin"]:
+        raise ValueError(f"{name!r} is a builtin weapon")
+    if wtype not in WEAPON_TYPES:
+        raise ValueError(f"unknown weapon type {wtype!r}")
+    tags = ",".join(t for t in effective if t in EFFECTIVE_TAGS)
+    con.execute(
+        "INSERT INTO weapons (name, wtype, rank, mt, hit, crit, min_range, "
+        "max_range, is_magic, is_brave, effective, builtin) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,0) "
+        "ON CONFLICT(name) DO UPDATE SET wtype=excluded.wtype, "
+        "rank=excluded.rank, mt=excluded.mt, hit=excluded.hit, "
+        "crit=excluded.crit, min_range=excluded.min_range, "
+        "max_range=excluded.max_range, is_magic=excluded.is_magic, "
+        "is_brave=excluded.is_brave, effective=excluded.effective",
+        (name, wtype, rank if rank in WEAPON_RANKS else "E", mt, hit, crit,
+         min_range, max(min_range, max_range), int(is_magic), int(is_brave),
+         tags or None))
+    con.commit()
+    return name
+
+
+def delete_weapon(con: sqlite3.Connection, name: str) -> bool:
+    """Drop a user weapon. Units holding it keep the name and fall back to a
+    plain iron-equivalent until you re-add or re-equip -- see weapon_named."""
+    cur = con.execute("DELETE FROM weapons WHERE name = ? AND builtin = 0",
+                      (name,))
+    con.commit()
+    return cur.rowcount > 0
+
+
+def list_weapons(con: sqlite3.Connection) -> List[sqlite3.Row]:
+    return con.execute("SELECT * FROM weapons ORDER BY builtin DESC, wtype, mt"
+                       ).fetchall()
+
+
 def lunatic_plus_pool(con: sqlite3.Connection) -> List[str]:
     return [r["name"] for r in
             con.execute("SELECT name FROM skills WHERE lunatic_plus = 1")]
@@ -111,6 +171,72 @@ def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
 
 
 # ------------------------------------------------------------------- terrain
+# Mid-tone by design. The grid background is a near-black danger ramp, so a
+# dark terrain colour vanishes into it and a saturated one competes with the
+# threat reading it sits on top of. These are all roughly the same lightness,
+# picked to stay apart from each other and from the ramp.
+TERRAIN_RAMP = [
+    "#b08d5e",   # tan
+    "#8f6fc0",   # purple
+    "#b5705a",   # clay
+    "#7d9c5a",   # moss
+    "#4fa3a0",   # teal
+    "#c2a24a",   # gold
+    "#c07898",   # rose
+    "#6f7fc0",   # indigo
+    "#98914f",   # olive
+    "#5aa6c9",   # cyan
+]
+
+# What the hand-written CSS used to say, moved into data so a terrain you
+# invent is drawn by the same mechanism as a builtin.
+BUILTIN_TERRAIN_STYLE = {
+    "plain":    (None, "solid"),
+    "road":     ("#6b7488", "solid"),
+    "forest":   ("#5f8a63", "solid"),
+    "thicket":  ("#4d7a55", "solid"),
+    "mountain": ("#8a7a5e", "solid"),
+    "fort":     ("#79b0dc", "solid"),
+    "pillar":   ("#9aa4b6", "solid"),
+    "wall":     ("#5b6272", "hatched"),
+    "water":    ("#3d82b8", "hatched"),
+}
+
+TERRAIN_PATTERNS = ("solid", "striped", "hatched")
+
+
+# A first guess at what a name probably looks like, so the common indoor
+# terrains land somewhere sensible before anyone opens the colour picker.
+# Purely a convenience -- the picker overrides it and nothing depends on it.
+TERRAIN_NAME_HINTS = {
+    "floor": "#b08d5e", "tile": "#b08d5e", "stone": "#b08d5e",
+    "barrier": "#8f6fc0", "magic": "#8f6fc0", "seal": "#8f6fc0",
+    "stairs": "#c2a24a", "steps": "#c2a24a", "ladder": "#c2a24a",
+    "rubble": "#b5705a", "ruins": "#b5705a", "debris": "#b5705a",
+    "grass": "#7d9c5a", "hedge": "#7d9c5a",
+    "ice": "#5aa6c9", "snow": "#5aa6c9", "bridge": "#6f7fc0",
+    "sand": "#c2a24a", "lava": "#b5705a",
+}
+
+
+def auto_terrain_color(name: str, taken: Sequence[str] = ()) -> str:
+    """Pick a ramp colour for a new terrain, avoiding ones already in use.
+
+    Deterministic in the name so the same terrain keeps its colour across
+    databases, but it steps past collisions so two custom terrains are never
+    the same shade while a free one remains.
+    """
+    taken = {c.lower() for c in taken if c}
+    for word in re.split(r"[^a-z0-9]+", name.lower()):
+        hint = TERRAIN_NAME_HINTS.get(word)
+        if hint and hint.lower() not in taken:
+            return hint
+    start = sum(ord(ch) for ch in name) % len(TERRAIN_RAMP)
+    for i in range(len(TERRAIN_RAMP)):
+        candidate = TERRAIN_RAMP[(start + i) % len(TERRAIN_RAMP)]
+        if candidate.lower() not in taken:
+            return candidate
+    return TERRAIN_RAMP[start]
 # threat.DEFAULT_TERRAIN stays the single source of truth for the builtins, so
 # the palette cannot drift from what the library falls back to when there is no
 # database at all. Imported lazily: db.py has no business dragging the combat
@@ -119,13 +245,32 @@ def ensure_builtin_terrain(con: sqlite3.Connection) -> None:
     """Seed the nine sketch terrains. INSERT OR IGNORE -- never clobbers edits."""
     from .threat import ARMORED, DEFAULT_TERRAIN, FOOT, MOUNTED
     for i, (name, t) in enumerate(DEFAULT_TERRAIN.items()):
+        color, pattern = BUILTIN_TERRAIN_STYLE.get(name, (None, "solid"))
         con.execute(
             "INSERT OR IGNORE INTO terrain_types (name, def_bonus, avo_bonus, "
             "heal_pct, hazard_dmg, move_cost_foot, move_cost_mounted, "
-            "move_cost_armored, builtin, sort_order) "
-            "VALUES (?,?,?,?,?,?,?,?,1,?)",
+            "move_cost_armored, builtin, sort_order, color, pattern) "
+            "VALUES (?,?,?,?,?,?,?,?,1,?,?,?)",
             (name, t.def_bonus, t.avo_bonus, t.heal_pct, t.hazard_damage,
-             t.cost_for(FOOT), t.cost_for(MOUNTED), t.cost_for(ARMORED), i))
+             t.cost_for(FOOT), t.cost_for(MOUNTED), t.cost_for(ARMORED), i,
+             color, pattern))
+    # Databases created before the colour columns existed have the rows but no
+    # style; fill those in without touching anything the user has set.
+    for name, (color, pattern) in BUILTIN_TERRAIN_STYLE.items():
+        if color:
+            con.execute("UPDATE terrain_types SET color = ?, pattern = ? "
+                        "WHERE name = ? AND builtin = 1 AND color IS NULL",
+                        (color, pattern, name))
+
+
+def terrain_styles(con: sqlite3.Connection) -> List[Dict[str, str]]:
+    """Rows the grid needs to generate its stylesheet."""
+    return [{"name": r["name"], "color": r["color"],
+             "pattern": r["pattern"] or "solid",
+             "impassable": (r["move_cost_foot"] or 1) >= 99}
+            for r in con.execute(
+                "SELECT name, color, pattern, move_cost_foot FROM terrain_types "
+                "WHERE color IS NOT NULL")]
 
 
 def load_terrain(con: sqlite3.Connection) -> Dict[str, "object"]:
@@ -147,7 +292,8 @@ def load_terrain(con: sqlite3.Connection) -> Dict[str, "object"]:
 def add_terrain(con: sqlite3.Connection, name: str, *, def_bonus: int = 0,
                 avo_bonus: int = 0, heal_pct: int = 0, hazard_dmg: int = 0,
                 cost_foot: int = 1, cost_mounted: int = 1,
-                cost_armored: int = 1) -> str:
+                cost_armored: int = 1, color: Optional[str] = None,
+                pattern: str = "solid") -> str:
     """Add or update a user terrain. Returns the stored name.
 
     Builtins are not editable through here: silently rewriting `forest` under
@@ -158,22 +304,31 @@ def add_terrain(con: sqlite3.Connection, name: str, *, def_bonus: int = 0,
     name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     if not name:
         raise ValueError("terrain needs a name")
-    row = con.execute("SELECT builtin FROM terrain_types WHERE name = ?",
+    row = con.execute("SELECT builtin, color FROM terrain_types WHERE name = ?",
                       (name,)).fetchone()
     if row is not None and row["builtin"]:
         raise ValueError(f"{name!r} is a builtin terrain")
+    if not color:
+        # Keep the colour it already had on an edit; only invent one for a
+        # genuinely new terrain, so editing Def does not reshuffle the map.
+        color = row["color"] if row is not None and row["color"] else \
+            auto_terrain_color(name, [r["color"] for r in con.execute(
+                "SELECT color FROM terrain_types WHERE color IS NOT NULL")])
+    if pattern not in TERRAIN_PATTERNS:
+        pattern = "solid"
     con.execute(
         "INSERT INTO terrain_types (name, def_bonus, avo_bonus, heal_pct, "
         "hazard_dmg, move_cost_foot, move_cost_mounted, move_cost_armored, "
-        "builtin, sort_order) VALUES (?,?,?,?,?,?,?,?,0,500) "
+        "builtin, sort_order, color, pattern) VALUES (?,?,?,?,?,?,?,?,0,500,?,?) "
         "ON CONFLICT(name) DO UPDATE SET def_bonus=excluded.def_bonus, "
         "avo_bonus=excluded.avo_bonus, heal_pct=excluded.heal_pct, "
         "hazard_dmg=excluded.hazard_dmg, "
         "move_cost_foot=excluded.move_cost_foot, "
         "move_cost_mounted=excluded.move_cost_mounted, "
-        "move_cost_armored=excluded.move_cost_armored",
+        "move_cost_armored=excluded.move_cost_armored, "
+        "color=excluded.color, pattern=excluded.pattern",
         (name, def_bonus, avo_bonus, heal_pct, hazard_dmg,
-         cost_foot, cost_mounted, cost_armored))
+         cost_foot, cost_mounted, cost_armored, color, pattern))
     con.commit()
     return name
 

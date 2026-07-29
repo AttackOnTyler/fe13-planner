@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="section">
+  <div class="panel">
+    <h2>Stat targets</h2>
+    <form hx-post="{{ url_for('targets_view', cid=cid) }}" hx-target="#targets">
+      <label>Levels available</label>
+      <input name="levels" type="number" value="3">
+      <label>Hits to survive</label>
+      <input name="hits" type="number" value="3">
+      <button class="primary" style="margin-top:10px">Check</button>
+    </form>
+    <p class="note">Breakpoints are knife-edged — one point of Speed flips being doubled, which roughly halves incoming damage. Odds are exact binomials over the remaining level-ups, not simulations.</p>
+  </div>
+  <div class="panel wide">
+    <div id="targets">
+      <div class="empty">Place player units and enemies to see what stat bars this chapter sets.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

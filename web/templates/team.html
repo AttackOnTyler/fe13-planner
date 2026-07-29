@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="section">
+  <div class="panel">
+    <h2>Team</h2>
+    <form hx-post="{{ url_for('team_view', cid=cid) }}" hx-target="#team">
+      <label>Deploy slots</label>
+      <input name="slots" type="number" value="{{ chapter['deploy_slots'] or 6 }}">
+      <label>Always field</label>
+      <input name="required" placeholder="Chrom, Frederick">
+      <button class="primary" style="margin-top:10px">Build</button>
+    </form>
+    <p class="note">Scores every <strong>ordered</strong> pairing — the lead fights, the partner donates stats and Dual rates, so Frederick behind Chrom is a different unit from Chrom behind Frederick. Weights live in <code>team.DEFAULT_WEIGHTS</code> and are meant to be argued with.</p>
+  </div>
+  <div class="panel wide">
+    <div id="team">
+      <div class="empty">Place two or more player units and at least one enemy, then build. Pairings are scored against the chapter's actual roster.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -311,6 +311,173 @@ def test_deleting_a_terrain_leaves_painted_tiles_intact():
     assert t.name == "bog" and t.cost_for("foot") == 4
 
 
+def test_custom_terrain_gets_a_mid_tone_colour_without_being_asked():
+    """New terrains must not come out near-black against the danger ramp."""
+    from feaw import db as feawdb
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain", data={"t_name": "scree"})
+    with webapp.app.app_context():
+        styles = {s["name"]: s for s in feawdb.terrain_styles(webapp.con())}
+    color = styles["scree"]["color"]
+    assert color and color.startswith("#")
+    # Mid-tone: every ramp entry sits well clear of the near-black background.
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    assert 60 < (r + g + b) / 3 < 210
+
+
+def test_a_terrain_colour_and_pattern_can_be_set_explicitly():
+    """The reported case: a magic barrier is a wall, but purple and striped."""
+    from feaw import db as feawdb
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain",
+                data={"t_name": "barrier", "t_impassable": "on",
+                      "t_color": "#8f6fc0", "t_pattern": "striped"})
+    with webapp.app.app_context():
+        styles = {s["name"]: s for s in feawdb.terrain_styles(webapp.con())}
+        palette = webapp.terrain_types()
+    assert styles["barrier"]["color"] == "#8f6fc0"
+    assert styles["barrier"]["pattern"] == "striped"
+    assert styles["barrier"]["impassable"]
+    assert palette["barrier"].cost_for("foot") >= 99
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "#8f6fc0" in body                 # generated stylesheet carries it
+
+
+def test_named_terrains_get_a_sensible_colour_hint():
+    from feaw import db as feawdb
+    assert feawdb.auto_terrain_color("floor") == "#b08d5e"     # tan
+    assert feawdb.auto_terrain_color("barrier") == "#8f6fc0"   # purple
+    assert feawdb.auto_terrain_color("stairs") == "#c2a24a"    # gold
+    # Collisions step to the next free ramp entry rather than repeating.
+    assert feawdb.auto_terrain_color("floor", taken=["#b08d5e"]) != "#b08d5e"
+
+
+def test_editing_a_terrain_keeps_the_colour_it_already_had():
+    from feaw import db as feawdb
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/terrain", data={"t_name": "marsh"})
+    with webapp.app.app_context():
+        first = {s["name"]: s for s in
+                 feawdb.terrain_styles(webapp.con())}["marsh"]["color"]
+    client.post(f"/chapter/{cid}/terrain", data={"t_name": "marsh", "t_def": "3"})
+    with webapp.app.app_context():
+        again = {s["name"]: s for s in feawdb.terrain_styles(webapp.con())}["marsh"]
+        palette = webapp.terrain_types()
+    assert again["color"] == first          # editing Def must not reshuffle it
+    assert palette["marsh"].def_bonus == 3
+
+
+# ---------------------------------------------------------------- weapons
+def test_seeded_weapons_are_marked_builtin_and_rapier_is_absent():
+    """The starter list is not the armoury, and does not pretend to be.
+
+    Built against a fresh database on purpose: this is a claim about what
+    seed.sql ships, not about whatever the shared test database has
+    accumulated by the time this runs.
+    """
+    from feaw import db as feawdb
+    fresh = feawdb.init_db(os.path.join(_tmp, "seedcheck.db"))
+    rows = {r["name"]: r for r in feawdb.list_weapons(fresh)}
+    fresh.close()
+    assert rows["Iron Sword"]["builtin"] == 1
+    assert all(r["builtin"] == 1 for r in rows.values())
+    assert "Rapier" not in rows        # not guessed at -- entered by the user
+    assert "Falchion" not in rows
+
+
+def test_adding_a_weapon_makes_it_selectable_and_usable_in_combat():
+    """The reported case: Chrom's Rapier was impossible to enter."""
+    cid = make_chapter()
+    r = client.post(f"/chapter/{cid}/weapon", data={
+        "w_name": "Rapier", "w_type": "sword", "w_rank": "E", "w_mt": "5",
+        "w_hit": "90", "w_crit": "10", "w_min": "1", "w_max": "1",
+        "w_effective": ["armored", "mounted"]})
+    assert r.status_code == 302
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert "Rapier" in body
+    paint(cid, 5, 5, "player:", **{**PLAYER, "p_weapon": "Rapier"})
+    with webapp.app.app_context():
+        w = webapp.load_players(cid)[0].pair.lead.weapon
+    assert w.name == "Rapier" and w.mt == 5
+    assert w.effective == frozenset({"armored", "mounted"})
+
+
+def test_a_user_weapon_can_be_removed_but_a_builtin_cannot():
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/weapon", data={"w_name": "Test Blade",
+                                                "w_type": "sword", "w_mt": "4"})
+    client.post(f"/chapter/{cid}/weapon/delete", data={"name": "Test Blade"})
+    client.post(f"/chapter/{cid}/weapon/delete", data={"name": "Iron Sword"})
+    with webapp.app.app_context():
+        names = {r["name"] for r in webapp.db.list_weapons(webapp.con())}
+    assert "Test Blade" not in names
+    assert "Iron Sword" in names
+
+
+def test_a_magic_weapon_targets_res():
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/weapon", data={
+        "w_name": "Flux", "w_type": "tome", "w_mt": "7", "w_hit": "80",
+        "w_min": "1", "w_max": "2", "w_magic": "on"})
+    with webapp.app.app_context():
+        w = webapp.db.load_weapon(webapp.con(), "Flux")
+    assert w.is_magic and w.max_range == 2
+
+
+# ------------------------------------------------------------ unit skills
+def test_player_units_can_be_given_skills():
+    """They were hard-coded to [] with no form field, so procs never fired."""
+    from werkzeug.datastructures import MultiDict
+    cid = make_chapter()
+    client.post(f"/chapter/{cid}/paint", data=MultiDict(
+        [("x", "5"), ("y", "5"), ("tool", "player:"),
+         *PLAYER.items(), ("p_skills", "Sol"), ("p_skills", "Pavise")]))
+    with webapp.app.app_context():
+        lead = webapp.load_players(cid)[0].pair.lead
+    assert lead.has("Sol") and lead.has("Pavise")
+
+
+def test_the_unit_skill_picker_is_offered_and_excludes_lunatic_plus_skills():
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    assert 'name="p_skills"' in body
+    assert 'value="Sol"' in body
+    assert 'name="p_skills" value="Vantage+"' not in body
+
+
+# ------------------------------------------------------------ sections/modals
+def test_each_section_is_its_own_page():
+    cid = make_chapter()
+    for path, marker in [("", "Click"), ("/analysis", "Enemy phase"),
+                         ("/team", "Deploy slots"),
+                         ("/targets", "Levels available")]:
+        r = client.get(f"/chapter/{cid}{path}")
+        assert r.status_code == 200, path
+        body = r.get_data(as_text=True)
+        assert "nav" in body and 'aria-current="page"' in body
+
+
+def test_placing_fields_stay_inside_the_tools_form():
+    """hx-include='#tools' must still reach the enemy and unit templates."""
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    import re as _re
+    tools = body.split('<form id="tools">', 1)[1].split("</form>", 1)[0]
+    for field in ("e_hp", "p_hp", "obj_kind", "e_skills", "p_skills"):
+        assert field in tools, field
+    # A <form> inside a <form> is invalid and would break the include.
+    # Comments are stripped first -- the prose in there says "<form".
+    assert "<form" not in _re.sub(r"<!--.*?-->", "", tools, flags=_re.S)
+
+
+def test_the_editors_are_dialogs_you_close_explicitly():
+    cid = make_chapter()
+    body = client.get(f"/chapter/{cid}").get_data(as_text=True)
+    for dlg in ("dlg-enemy", "dlg-player", "dlg-terrain", "dlg-weapon"):
+        assert f'id="{dlg}"' in body, dlg
+    assert "showModal()" in body
+
+
 # ------------------------------------------------------------- navigation
 def test_the_chapter_switcher_points_at_every_chapter():
     a = make_chapter("First")
@@ -426,18 +593,18 @@ def test_the_luna_plus_robustness_switch_disappears_without_lunatic_plus():
     cid = make_chapter()
     paint(cid, 5, 2, "enemy:", **ENEMY)
     paint(cid, 5, 5, "player:", **PLAYER)
+    # The AI-assumption switches live on the analysis section, not the map.
+    page_url = f"/chapter/{cid}/analysis"
     try:
         set_rules(cid, difficulty="lunatic")
-        page = client.get(f"/chapter/{cid}").get_data(as_text=True)
-        assert "scouts w/ Luna+" not in page
+        assert "scouts w/ Luna+" not in client.get(page_url).get_data(as_text=True)
         body = client.post(f"/chapter/{cid}/analysis",
                            data={"turn": "1", "trials": "200"}).get_data(as_text=True)
         assert "scouts with Luna+" not in body
         assert "three disputed rules rather than four" in body
     finally:
         set_rules(cid)
-    page = client.get(f"/chapter/{cid}").get_data(as_text=True)
-    assert "scouts w/ Luna+" in page
+    assert "scouts w/ Luna+" in client.get(page_url).get_data(as_text=True)
 
 
 def test_no_skills_are_drawn_outside_lunatic_plus():

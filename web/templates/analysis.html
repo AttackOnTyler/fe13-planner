@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="section">
+  <div class="panel">
+    <h2>Enemy phase</h2>
+    <form hx-post="{{ url_for('analysis', cid=cid) }}" hx-target="#readout">
+      <div class="row">
+        <div><label>Turn</label><input name="turn" type="number" value="1"></div>
+        <div><label>Trials</label><input name="trials" type="number" value="1500"></div>
+      </div>
+      <label>AI assumptions <span style="color:var(--dim)">(disputed — see README)</span></label>
+      <div class="checks">
+        <label><input type="checkbox" name="avoid_counters"> avoids counters</label>
+        {% if rules.lunatic_plus %}
+        <label><input type="checkbox" name="scouts_luna"> scouts w/ Luna+</label>
+        {% endif %}
+        <label><input type="checkbox" name="reads_pairup"> reads pair-up</label>
+        <label><select name="damage_metric"><option value="percent">% damage</option><option value="absolute">raw damage</option></select></label>
+      </div>
+      <button class="primary" style="margin-top:10px">Run analysis</button>
+    </form>
+    <p class="note">Read it in order: <strong>survives</strong> (anything under ~98% is a unit you can lose), <strong>naive vs AI</strong> (where they differ the AI is concentrating fire), <strong>assignments</strong>, then <strong>robustness</strong>.</p>
+  </div>
+  <div class="panel wide">
+    <div id="readout">
+      <div class="empty">Run the analysis to see survival, assignments and the robustness check. Nothing is computed until you ask.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

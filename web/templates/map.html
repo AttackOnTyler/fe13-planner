@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+
+{% block head %}
+{# Terrain appearance is generated from terrain_types, not hand-written per
+   name, so a terrain you invent is drawn exactly the way a builtin is.
+   Impassable tiles take the colour as a full patterned background -- threat
+   count is meaningless on a tile nothing can stand on, so the fill is free.
+   Passable tiles get a left band and a corner dot instead, which leaves the
+   danger ramp and the survival bar readable underneath. #}
+<style>
+{% for s in terrain_styles %}{% if s.impassable %}
+.cell.{{ s.name }}.impassable {
+  background: repeating-linear-gradient(
+    {{ '45deg' if s.pattern == 'striped' else '-45deg' }},
+    #10141c, #10141c 3px, {{ s.color }}55 3px, {{ s.color }}55 6px);
+}
+{% else %}
+.cell.{{ s.name }}.marked::after  { background: {{ s.color }}; }
+.cell.{{ s.name }}.marked::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: {{ s.color }};
+  {% if s.pattern == 'striped' %}
+  background: repeating-linear-gradient(45deg, {{ s.color }}, {{ s.color }} 2px, transparent 2px, transparent 4px);
+  {% elif s.pattern == 'hatched' %}
+  opacity: .55;
+  {% endif %}
+}
+{% endif %}{% endfor %}
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="mapwork">
+
+  <!-- ------------------------------------------------ brush bar -->
+  <div class="brushbar">
+    <form id="tools">
+      <input type="hidden" name="tool" id="tool" value="terrain:plain">
+      <div class="toolgrid" id="terrain-tools">
+        {% for name, t in terrains.items() %}
+        <button type="button" onclick="pick(this,'terrain:{{ name }}')"
+                aria-pressed="{{ 'true' if loop.first else 'false' }}"
+                class="{{ '' if name in builtin_terrains else 'custom' }}"
+                title="{{ name }} · Def +{{ t.def_bonus }} · Avo +{{ t.avo_bonus }}{% if t.heal_pct %} · heals {{ t.heal_pct }}%{% endif %} · foot {{ 'impassable' if t.cost_for('foot') >= impassable else t.cost_for('foot') }}">{{ name }}</button>
+        {% endfor %}
+        <button type="button" onclick="pick(this,'erase:')" aria-pressed="false">erase</button>
+      </div>
+
+      <div class="placers">
+        <button type="button" class="primary" onclick="openDlg('dlg-object')">Map object…</button>
+        <button type="button" class="primary" onclick="openDlg('dlg-enemy')">Enemy…</button>
+        <button type="button" class="primary" onclick="openDlg('dlg-player')">Player unit…</button>
+        <span class="spacer"></span>
+        <button type="button" onclick="openDlg('dlg-terrain')">Terrain types…</button>
+        <button type="button" onclick="openDlg('dlg-weapon')">Weapons…</button>
+        <button type="button" onclick="openDlg('dlg-chapter')">Chapter…</button>
+      </div>
+
+      <p class="note" id="armed">Brush: <strong id="armed-label">terrain:plain</strong> — click a tile to apply it.</p>
+
+      <!-- These dialogs live INSIDE #tools on purpose. Their fields have to
+           reach /paint via hx-include="#tools", and a <form> cannot contain
+           another <form> -- so they hold fields only, and Done just closes. -->
+      <dialog id="dlg-object">
+        <h2>Map object</h2>
+        <label>Kind</label>
+        <select name="obj_kind" onchange="pickObject(this.value)">
+          {% for k in object_kinds %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+        </select>
+        <div class="row"><div><label>Reward</label><input name="obj_reward"></div>
+        <div><label>Lost after</label><input name="obj_turns" type="number" placeholder="turns"></div></div>
+        <label>Requires</label><input name="obj_requires" placeholder="door key / lockpick">
+        <div class="dlg-actions">
+          <button type="button" class="primary" onclick="armAndClose(this,'object')">Use this brush</button>
+          <button type="button" onclick="closeDlg(this)">Cancel</button>
+        </div>
+        <p class="note">Arms the brush, then click each tile that has one. Doors and breakable walls block pathing — yours and the enemy's.</p>
+      </dialog>
+
+      <dialog id="dlg-enemy">
+        <h2>Enemy template</h2>
+        <div class="row"><div><label>Label</label><input name="e_label" value="Barb"></div>
+        <div><label>Class</label><input name="e_class" value=""></div>
+        <div><label>Lv</label><input name="e_level" type="number" value="3"></div></div>
+        <div class="row"><div><label>HP</label><input name="e_hp" type="number" value="25"></div>
+        <div><label>Str</label><input name="e_str" type="number" value="13"></div>
+        <div><label>Mag</label><input name="e_mag" type="number" value="0"></div>
+        <div><label>Skl</label><input name="e_skl" type="number" value="6"></div></div>
+        <div class="row"><div><label>Spd</label><input name="e_spd" type="number" value="6"></div>
+        <div><label>Lck</label><input name="e_lck" type="number" value="1"></div>
+        <div><label>Def</label><input name="e_def" type="number" value="5"></div>
+        <div><label>Res</label><input name="e_res" type="number" value="0"></div></div>
+        <div class="row"><div><label>Weapon</label>
+          <select name="e_weapon">{% for w in weapons %}<option {% if w=='Iron Axe' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
+        <div><label>Mov</label><input name="e_mov" type="number" value="5"></div></div>
+        <div class="row"><div><label>Moves like</label>
+          <select name="e_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div>
+        <div><label>AI</label>
+          <select name="e_ai">{% for m in ai_modes %}<option>{{ m }}</option>{% endfor %}</select></div></div>
+        {% if rules.lunatic_plus %}
+        <label>Lunatic+ draw (pick the two it rolled)</label>
+        {% else %}
+        <label>Enemy skills <span style="color:var(--dim)">(fixed — no draw on {{ rules.difficulty }})</span></label>
+        {% endif %}
+        <div class="checks">
+          {% for s in enemy_skills %}<label><input type="checkbox" name="e_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
+        </div>
+        {% if not rules.lunatic_plus %}
+        <p class="note">Generic enemies usually have none; bosses carry one or two. Entered once per enemy — nothing is redrawn on reset.</p>
+        {% endif %}
+        <div class="dlg-actions">
+          <button type="button" class="primary" onclick="armAndClose(this,'enemy')">Use this brush</button>
+          <button type="button" onclick="closeDlg(this)">Cancel</button>
+        </div>
+        <p class="note">The template stays loaded, so a row of eight identical Barbarians is eight clicks. Reopen and change two numbers for the next type.</p>
+      </dialog>
+
+      <dialog id="dlg-player">
+        <h2>Player unit</h2>
+        <div class="row"><div><label>Name</label><input name="p_name" value="Chrom"></div>
+        <div><label>Class</label><input name="p_class" value="Lord"></div>
+        <div><label>Lv</label><input name="p_level" type="number" value="1"></div></div>
+        <div class="row"><div><label>HP</label><input name="p_hp" type="number" value="20"></div>
+        <div><label>Str</label><input name="p_str" type="number" value="7"></div>
+        <div><label>Mag</label><input name="p_mag" type="number" value="0"></div>
+        <div><label>Skl</label><input name="p_skl" type="number" value="6"></div></div>
+        <div class="row"><div><label>Spd</label><input name="p_spd" type="number" value="7"></div>
+        <div><label>Lck</label><input name="p_lck" type="number" value="6"></div>
+        <div><label>Def</label><input name="p_def" type="number" value="6"></div>
+        <div><label>Res</label><input name="p_res" type="number" value="1"></div></div>
+        <div class="row"><div><label>Weapon</label>
+          <select name="p_weapon">{% for w in weapons %}<option {% if w=='Bronze Sword' %}selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
+        <div><label>Mov</label><input name="p_mov" type="number" value="5"></div>
+        <div><label>Moves like</label>
+          <select name="p_movement">{% for m in movement_types %}<option>{{ m }}</option>{% endfor %}</select></div></div>
+        <label>Skills</label>
+        <div class="checks">
+          {% for s in unit_skills %}<label><input type="checkbox" name="p_skills" value="{{ s }}"> {{ s }}</label>{% endfor %}
+        </div>
+        <div class="dlg-actions">
+          <button type="button" class="primary" onclick="armAndClose(this,'player')">Use this brush</button>
+          <button type="button" onclick="closeDlg(this)">Cancel</button>
+        </div>
+        <p class="note">Skills feed the combat resolver — Sol, Luna and Pavise all fire in the enemy phase, so a unit entered without them reads as more fragile than it is.</p>
+      </dialog>
+    </form>
+  </div>
+
+  <!-- ------------------------------------------------ map -->
+  <div class="mapcol">
+    <div id="grid">{{ grid_html|safe }}</div>
+
+    <div class="legend">
+      <span><span class="swatch" style="background:var(--d0)"></span>0 threats</span>
+      <span><span class="swatch" style="background:var(--d2)"></span>2</span>
+      <span><span class="swatch" style="background:var(--d4)"></span>4</span>
+      <span><span class="swatch" style="background:var(--d5)"></span>5+</span>
+      <span>bar along the bottom = survival if the selected unit stood there</span>
+    </div>
+
+    <form hx-post="/chapter/{{ cid }}/tile" hx-target="#grid" class="row surveybar">
+      <select name="unit">{% for p in players %}<option>{{ p.name }}</option>{% endfor %}</select>
+      <input name="mov" type="number" value="5" title="movement">
+      <button>Survey reachable tiles</button>
+    </form>
+    <p class="note">Ranks every tile the unit can reach by simulated end-of-enemy-phase survival, then draws the result straight onto the map.</p>
+  </div>
+</div>
+
+<!-- ---------------------------------------- editors (own forms, outside #tools) -->
+<dialog id="dlg-terrain">
+  <h2>Terrain types</h2>
+  <form method="post" action="/chapter/{{ cid }}/terrain">
+    <div class="row"><div style="flex:2"><label>Name</label>
+      <input name="t_name" placeholder="floor" required></div>
+    <div><label>Colour</label><input name="t_color" type="color" value="#b08d5e"></div>
+    <div><label>Pattern</label>
+      <select name="t_pattern">{% for p in patterns %}<option>{{ p }}</option>{% endfor %}</select></div></div>
+    <div class="row">
+      <div><label>Def</label><input name="t_def" type="number" value="0"></div>
+      <div><label>Avo</label><input name="t_avo" type="number" value="0"></div>
+      <div><label>Heal %</label><input name="t_heal" type="number" value="0"></div>
+      <div><label>Move cost</label><input name="t_cost" type="number" value="1" min="1"></div>
+    </div>
+    <div class="checks" style="margin-top:6px">
+      <label><input type="checkbox" name="t_impassable"> impassable</label>
+      <label><input type="checkbox" name="t_no_mounted"> no horses</label>
+      <label><input type="checkbox" name="t_no_armored"> no armour</label>
+    </div>
+    <div class="dlg-actions"><button class="primary">Add / update</button>
+      <button type="button" onclick="closeDlg(this)">Close</button></div>
+  </form>
+  <p class="note">A magic barrier is <em>impassable</em> + a purple <em>striped</em> pattern. An indoor floor is 0/0/0 at cost 1. Leave the colour alone and one is picked for you from a mid-tone ramp — never so dark it vanishes into the danger fill.</p>
+  <p class="note">The nine builtins are sketch values I chose, not sourced tables. They are shown here so you can see what you are overriding; anything read off the real game is better data. They are not editable in place, because rewriting <code>forest</code> would change what maps you already painted mean — add a differently-named one instead.</p>
+  <table>
+    <tr><th>Terrain</th><th class="num">Def</th><th class="num">Avo</th><th class="num">Heal</th><th class="num">Foot</th><th></th></tr>
+    {% for name, t in terrains.items() %}
+    <tr>
+      <td>{{ name }}{% if name not in builtin_terrains %} <span class="pill ok">yours</span>{% endif %}</td>
+      <td class="num">{{ t.def_bonus }}</td>
+      <td class="num">{{ t.avo_bonus }}</td>
+      <td class="num">{{ t.heal_pct }}</td>
+      <td class="num">{{ '—' if t.cost_for('foot') >= impassable else t.cost_for('foot') }}</td>
+      <td class="num">
+        {% if name not in builtin_terrains %}
+        <form method="post" action="/chapter/{{ cid }}/terrain/delete" class="inline-del">
+          <input type="hidden" name="name" value="{{ name }}">
+          <button title="tiles already painted keep the numbers they were painted with">remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</dialog>
+
+<dialog id="dlg-weapon">
+  <h2>Weapons</h2>
+  <form method="post" action="/chapter/{{ cid }}/weapon">
+    <div class="row"><div style="flex:2"><label>Name</label>
+      <input name="w_name" placeholder="Rapier" required></div>
+    <div><label>Type</label>
+      <select name="w_type">{% for t in weapon_types %}<option>{{ t }}</option>{% endfor %}</select></div>
+    <div><label>Rank</label>
+      <select name="w_rank">{% for r in weapon_ranks %}<option>{{ r }}</option>{% endfor %}</select></div></div>
+    <div class="row">
+      <div><label>Mt</label><input name="w_mt" type="number" value="5"></div>
+      <div><label>Hit</label><input name="w_hit" type="number" value="90"></div>
+      <div><label>Crit</label><input name="w_crit" type="number" value="0"></div>
+      <div><label>Rng min</label><input name="w_min" type="number" value="1"></div>
+      <div><label>max</label><input name="w_max" type="number" value="1"></div>
+    </div>
+    <label>Effective against</label>
+    <div class="checks">
+      {% for tag in effective_tags %}<label><input type="checkbox" name="w_effective" value="{{ tag }}"> {{ tag }}</label>{% endfor %}
+      <label><input type="checkbox" name="w_magic"> targets Res</label>
+      <label><input type="checkbox" name="w_brave"> brave</label>
+    </div>
+    <div class="dlg-actions"><button class="primary">Add / update</button>
+      <button type="button" onclick="closeDlg(this)">Close</button></div>
+  </form>
+  <p class="note">The shipped list is a starter set, not the armoury — <strong>Rapier, Falchion and every staff are missing on purpose</strong>. Their stats are not sourced here, and guessing them is exactly the mistake that made five constants wrong in v0. Copy what the game's own weapon screen shows you; that is a better source than I am.</p>
+  <table>
+    <tr><th>Weapon</th><th>Type</th><th class="num">Mt</th><th class="num">Hit</th><th class="num">Crit</th><th class="num">Rng</th><th></th></tr>
+    {% for w in weapon_rows %}
+    <tr>
+      <td>{{ w['name'] }}{% if not w['builtin'] %} <span class="pill ok">yours</span>{% endif %}</td>
+      <td style="color:var(--dim)">{{ w['wtype'] }} {{ w['rank'] }}{% if w['effective'] %} · eff {{ w['effective'] }}{% endif %}</td>
+      <td class="num">{{ w['mt'] }}</td><td class="num">{{ w['hit'] }}</td>
+      <td class="num">{{ w['crit'] }}</td>
+      <td class="num">{{ w['min_range'] }}–{{ w['max_range'] }}</td>
+      <td class="num">
+        {% if not w['builtin'] %}
+        <form method="post" action="/chapter/{{ cid }}/weapon/delete" class="inline-del">
+          <input type="hidden" name="name" value="{{ w['name'] }}">
+          <button>remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</dialog>
+
+<dialog id="dlg-chapter">
+  <h2>{{ chapter['number'] }} · {{ chapter['name'] }}</h2>
+  <p class="note">{{ chapter['width'] }}×{{ chapter['height'] }} · {{ chapter['deploy_slots'] }} deploy slots · {{ chapter['objective'] }}</p>
+  <div class="dlg-actions">
+    <a class="btnlink" href="{{ url_for('index', new=1) }}">+ New chapter</a>
+    <button type="button" onclick="closeDlg(this)">Close</button>
+  </div>
+  <p class="eyebrow" style="margin-top:18px">Danger zone</p>
+  <form method="post" action="/chapter/{{ cid }}/delete"
+        onsubmit="return confirm('Delete this chapter and everything painted on it? This cannot be undone.')">
+    <button class="danger">Delete this chapter</button>
+  </form>
+  <p class="note">Removes the grid, its terrain, objects, enemies and units. Recorded attempts key on the chapter <em>number</em>, so they survive — remake a chapter with the same number and its history comes back.</p>
+</dialog>
+
+<script>
+function pick(btn, tool) {
+  document.getElementById('tool').value = tool;
+  document.getElementById('armed-label').textContent = tool.replace(/:$/, '');
+  document.querySelectorAll('#terrain-tools button').forEach(function (b) {
+    b.setAttribute('aria-pressed', String(b === btn));
+  });
+}
+function pickObject(kind) { pick(null, 'object:' + kind); }
+function openDlg(id) { document.getElementById(id).showModal(); }
+function closeDlg(el) { el.closest('dialog').close(); }
+function armAndClose(el, kind) {
+  pick(null, kind === 'object'
+    ? 'object:' + document.querySelector('[name=obj_kind]').value
+    : kind + ':');
+  closeDlg(el);
+}
+</script>
+{% endblock %}

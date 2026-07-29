@@ -56,7 +56,11 @@ CREATE TABLE IF NOT EXISTS weapons (
     is_magic    INTEGER NOT NULL DEFAULT 0,   -- targets Res (incl. Levin Sword)
     is_brave    INTEGER NOT NULL DEFAULT 0,   -- two consecutive attacks
     effective   TEXT,               -- csv tags: mounted,armored,flying,dragon,beast
-    stat_mods   TEXT                -- json e.g. {"str":2,"spd":-1}
+    stat_mods   TEXT,               -- json e.g. {"str":2,"spd":-1}
+    -- 1 for the rows seed.sql ships, 0 for anything entered in the editor.
+    -- The seeded set is a starter list, not the game's armoury: Rapier,
+    -- Falchion and every staff are missing on purpose rather than guessed at.
+    builtin     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS skills (
@@ -111,7 +115,12 @@ CREATE TABLE IF NOT EXISTS terrain_types (
     move_cost_mounted INTEGER NOT NULL DEFAULT 1,
     move_cost_armored INTEGER NOT NULL DEFAULT 1,
     builtin     INTEGER NOT NULL DEFAULT 0,
-    sort_order  INTEGER NOT NULL DEFAULT 100
+    sort_order  INTEGER NOT NULL DEFAULT 100,
+    -- Appearance is data, not CSS. The grid emits a generated stylesheet from
+    -- these two columns, so a terrain you invent is drawn the same way a
+    -- builtin is. colour is #rrggbb; pattern is solid|striped|hatched.
+    color       TEXT,
+    pattern     TEXT NOT NULL DEFAULT 'solid'
 );
 
 CREATE TABLE IF NOT EXISTS map_tiles (

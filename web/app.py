@@ -209,23 +209,34 @@ def create_chapter():
     return redirect(url_for("editor", cid=cur.lastrowid))
 
 
+def page_context(cid, section):
+    """Chrome every routed section shares: chapter list, ruleset, nav."""
+    return dict(chapters=chapters(), chapter=chapter_row(cid), cid=cid,
+                rules=ruleset(), difficulties=DIFFICULTIES, modes=MODES,
+                section=section)
+
+
 @app.route("/chapter/<int:cid>")
 def editor(cid):
+    """The map. Placing things happens here; reading happens on other pages."""
     rules = ruleset()
     palette = terrain_types()
     builtin = {r["name"] for r in
                con().execute("SELECT name FROM terrain_types WHERE builtin = 1")}
-    return render_template("index.html", chapters=chapters(),
-                           chapter=chapter_row(cid), cid=cid,
-                           terrains=palette, builtin_terrains=builtin,
-                           impassable=threat.IMPASSABLE,
-                           object_kinds=OBJECT_KINDS,
-                           movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
-                           rules=rules, difficulties=DIFFICULTIES, modes=MODES,
-                           enemy_skills=db.enemy_skill_pool(con(), rules),
-                           weapons=weapon_names(),
-                           players=load_players(cid), enemies=load_enemies(cid),
-                           grid_html=grid_fragment(cid))
+    return render_template(
+        "map.html", **page_context(cid, "map"),
+        terrains=palette, builtin_terrains=builtin,
+        terrain_styles=db.terrain_styles(con()),
+        patterns=db.TERRAIN_PATTERNS, ramp=db.TERRAIN_RAMP,
+        impassable=threat.IMPASSABLE, object_kinds=OBJECT_KINDS,
+        movement_types=MOVEMENT_TYPES, ai_modes=AI_MODES,
+        enemy_skills=db.enemy_skill_pool(con(), rules),
+        unit_skills=db.fixed_skill_pool(con()),
+        weapons=weapon_names(), weapon_rows=db.list_weapons(con()),
+        weapon_types=db.WEAPON_TYPES, weapon_ranks=db.WEAPON_RANKS,
+        effective_tags=db.EFFECTIVE_TAGS,
+        players=load_players(cid), enemies=load_enemies(cid),
+        grid_html=grid_fragment(cid))
 
 
 @app.route("/chapter/<int:cid>/terrain", methods=["POST"])
@@ -242,7 +253,9 @@ def add_terrain(cid):
             heal_pct=int(f.get("t_heal") or 0),
             cost_foot=cost,
             cost_mounted=threat.IMPASSABLE if f.get("t_no_mounted") else cost,
-            cost_armored=threat.IMPASSABLE if f.get("t_no_armored") else cost)
+            cost_armored=threat.IMPASSABLE if f.get("t_no_armored") else cost,
+            color=(f.get("t_color") or "").strip() or None,
+            pattern=f.get("t_pattern", "solid"))
     except ValueError:
         pass          # a blank or builtin name is a no-op, not a 500
     return redirect(url_for("editor", cid=cid))
@@ -251,6 +264,30 @@ def add_terrain(cid):
 @app.route("/chapter/<int:cid>/terrain/delete", methods=["POST"])
 def remove_terrain(cid):
     db.delete_terrain(con(), request.form.get("name", ""))
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/weapon", methods=["POST"])
+def add_weapon(cid):
+    """Enter a weapon the starter list doesn't ship -- Chrom's Rapier, staves."""
+    f = request.form
+    try:
+        db.add_weapon(
+            con(), f.get("w_name", ""), wtype=f.get("w_type", "sword"),
+            rank=f.get("w_rank", "E"), mt=int(f.get("w_mt") or 0),
+            hit=int(f.get("w_hit") or 0), crit=int(f.get("w_crit") or 0),
+            min_range=int(f.get("w_min") or 1),
+            max_range=int(f.get("w_max") or 1),
+            is_magic=bool(f.get("w_magic")), is_brave=bool(f.get("w_brave")),
+            effective=request.form.getlist("w_effective"))
+    except ValueError:
+        pass
+    return redirect(url_for("editor", cid=cid))
+
+
+@app.route("/chapter/<int:cid>/weapon/delete", methods=["POST"])
+def remove_weapon(cid):
+    db.delete_weapon(con(), request.form.get("name", ""))
     return redirect(url_for("editor", cid=cid))
 
 
@@ -347,13 +384,19 @@ def paint(cid):
              int(f.get("p_lck") or 5), int(f.get("p_def") or 6),
              int(f.get("p_res") or 2), f.get("p_weapon", ""),
              int(f.get("p_mov") or 5), f.get("p_movement", "foot"),
-             x, y, "[]"))
+             x, y, json.dumps(request.form.getlist("p_skills"))))
     con().commit()
     return grid_fragment(cid, tool=tool)
 
 
-@app.route("/chapter/<int:cid>/analysis", methods=["POST"])
+@app.route("/chapter/<int:cid>/analysis", methods=["GET", "POST"])
 def analysis(cid):
+    # GET renders the section page; POST returns the readout fragment htmx
+    # swaps into it. Same URL on purpose, so the page you are looking at and
+    # the thing that computes it cannot drift apart.
+    if request.method == "GET":
+        return render_template("analysis.html", **page_context(cid, "analysis"),
+                               players=load_players(cid))
     grid = load_grid(cid)
     enemies = load_enemies(cid)
     players = load_players(cid)
@@ -447,8 +490,10 @@ def record(cid):
     return render_template("_history.html", history=store.stats(pos), position=pos)
 
 
-@app.route("/chapter/<int:cid>/team", methods=["POST"])
+@app.route("/chapter/<int:cid>/team", methods=["GET", "POST"])
 def team_view(cid):
+    if request.method == "GET":
+        return render_template("team.html", **page_context(cid, "team"))
     enemies = load_enemies(cid)
     players = load_players(cid)
     if len(players) < 2 or not enemies:
@@ -465,8 +510,10 @@ def team_view(cid):
                            summary=team.deployment_summary(chosen, slots))
 
 
-@app.route("/chapter/<int:cid>/targets", methods=["POST"])
+@app.route("/chapter/<int:cid>/targets", methods=["GET", "POST"])
 def targets_view(cid):
+    if request.method == "GET":
+        return render_template("targets.html", **page_context(cid, "targets"))
     enemies = load_enemies(cid)
     players = load_players(cid)
     if not players or not enemies:

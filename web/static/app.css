@@ -122,21 +122,78 @@ header .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); }
 button.danger { background: #3b1a17; border-color: #6b2f28; color: #f0938a; }
 button.danger:hover { background: #4d211d; border-color: var(--bad); }
 
-.workbench {
-  display: grid;
-  grid-template-columns: 258px minmax(0, 1fr) 360px;
-  gap: 1px;
-  background: var(--rule-solid);
-  min-height: calc(100vh - 46px);
-}
-.col { background: var(--void); padding: 18px; overflow-y: auto; }
-.col.tools { background: var(--panel); }
-.col.readout { background: var(--panel); }
+.col { background: var(--void); padding: 18px; }
 
-@media (max-width: 1100px) {
-  .workbench { grid-template-columns: 1fr; }
-  .col { max-height: none; }
+/* Section nav. The workbench used to be three fixed columns; it is now one
+   page per thing you are doing, so the URL says where you are and the map
+   gets the width it deserves. */
+nav.sections {
+  display: flex; gap: 2px; padding: 0 20px;
+  background: var(--panel); border-bottom: 1px solid var(--rule-solid);
 }
+nav.sections a {
+  padding: 9px 14px; text-decoration: none; color: var(--dim);
+  font-family: var(--cond); font-size: 11px; letter-spacing: .1em;
+  text-transform: uppercase; border-bottom: 2px solid transparent;
+}
+nav.sections a:hover { color: var(--paper); }
+nav.sections a[aria-current="page"] {
+  color: var(--paper); border-bottom-color: var(--steel);
+}
+
+/* Map page: brushes across the top, map below and full width. */
+.mapwork { padding: 18px 20px 40px; }
+.brushbar {
+  background: var(--panel); border: 1px solid var(--rule-solid);
+  border-radius: 3px; padding: 12px 14px; margin-bottom: 16px;
+}
+.brushbar .toolgrid {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  grid-template-columns: none;
+}
+.brushbar .toolgrid button { width: auto; padding: 6px 11px; }
+.placers {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--rule-solid);
+}
+.placers button { width: auto; }
+.placers .spacer { flex: 1; }
+.mapcol { min-width: 0; }
+.surveybar { max-width: 460px; margin-top: 14px; }
+
+/* Analysis / team / targets: controls left, result right, both breathing. */
+.section {
+  display: grid; grid-template-columns: 320px minmax(0, 1fr);
+  gap: 1px; background: var(--rule-solid);
+  min-height: calc(100vh - 84px);
+}
+.panel { background: var(--panel); padding: 18px; }
+.panel.wide { background: var(--void); }
+
+@media (max-width: 900px) {
+  .section { grid-template-columns: 1fr; }
+}
+
+/* Modals. Native <dialog>, so Esc closes and focus is trapped for free. */
+dialog {
+  background: var(--panel); color: var(--paper);
+  border: 1px solid var(--rule-solid); border-radius: 4px;
+  padding: 20px 22px 22px; max-width: 640px; width: calc(100vw - 40px);
+  max-height: 86vh; overflow-y: auto;
+  box-shadow: 0 18px 60px #00000099;
+}
+dialog::backdrop { background: #05070bcc; }
+dialog h2 { margin-top: 0; }
+.dlg-actions {
+  display: flex; gap: 8px; align-items: center;
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--rule-solid);
+}
+.dlg-actions button { width: auto; }
+.dlg-actions .btnlink { margin-right: auto; }
+#armed { margin-top: 10px; }
+#armed strong { font-family: var(--mono); color: var(--steel); }
 
 /* --- the grid: signature element --------------------------------------- */
 .map { display: inline-block; border: 1px solid var(--rule-solid); line-height: 0; }
@@ -170,38 +227,21 @@ button.danger:hover { background: #4d211d; border-color: var(--bad); }
   background: repeating-linear-gradient(
     45deg, #0e131b, #0e131b 3px, #182031 3px, #182031 6px);
 }
-/* Water is impassable to foot, horse and armour just as a wall is, but it is
-   not the same tile and reading a map where the two look identical is how you
-   mis-plan a chokepoint. Tint it. */
-.cell.water.impassable {
-  background: repeating-linear-gradient(
-    45deg, #0d1622, #0d1622 3px, #16283c 3px, #16283c 6px);
-}
-
-/* Terrain marker: a dot in the bottom-right corner. Driven by `marked`, which
-   the grid adds to every terrain that is not plain -- including ones you
-   define yourself, which have no rule of their own. Without it, painting road,
-   thicket, pillar or a custom `floor` produces no visible feedback at all and
-   you cannot tell whether the brush landed. */
+/* Terrain marker: a dot bottom-right, plus a colour band down the left edge.
+   `marked` is applied to every terrain that is not plain, so painting always
+   produces visible feedback. The COLOURS come from a generated stylesheet in
+   the page head, built from the terrain_types table -- see map.html. Nothing
+   here names a specific terrain, which is what lets a terrain you invent look
+   exactly as finished as a builtin. This is the fallback for a row with no
+   colour set. */
 .cell.marked::after {
   content: "";
   position: absolute;
   inset: auto 2px 2px auto;
   width: 5px; height: 5px;
   border-radius: 50%;
-  background: #6f7d92;
-}
-.cell.forest::after   { background: #5f8a63; }
-.cell.thicket::after  { background: #4d7a55; box-shadow: 0 0 0 1px #0b0e14; }
-.cell.fort::after     { background: var(--steel); }
-.cell.mountain::after { background: #8a7a5e; }
-.cell.pillar::after   { background: #9aa4b6; border-radius: 1px; }
-.cell.road::after     { background: #4a5364; width: 4px; height: 4px; }
-/* Terrains you defined have no colour of their own; a hollow ring keeps them
-   distinguishable from the builtins without inventing a meaning for it. */
-.cell.marked:not(.forest):not(.thicket):not(.fort):not(.mountain):not(.pillar):not(.road)::after {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px #9aa4b6;
+  background: #8c97ab;
+  z-index: 1;
 }
 
 /* Survival inset: a unit's odds on this tile, read as a rising bar. */

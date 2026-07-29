@@ -71,6 +71,14 @@ INSERT OR REPLACE INTO weapons (name,wtype,rank,mt,hit,crit,min_range,max_range,
  ('Elwind','tome','C',9,85,0,1,2,35,1200,1,0,'flying'),
  ('Nosferatu','tome','B',10,70,0,1,2,15,3000,1,0,NULL);
 
+-- seed.sql only ever runs against a brand-new database, so everything present
+-- at this point is a shipped row. Anything the weapon editor adds later keeps
+-- builtin = 0 and stays deletable. This starter list is NOT the game's
+-- armoury -- Rapier, Falchion, every staff and every reverse weapon are
+-- absent because their stats are not sourced here, and guessing them is
+-- exactly the v0 mistake. Enter what the game shows you.
+UPDATE weapons SET builtin = 1;
+
 INSERT OR REPLACE INTO renown_rewards (threshold,item_name,quantity,notes) VALUES
  (50,'Seed of Trust',3,NULL),(100,'Master Seal',1,NULL),(200,'Second Seal',1,NULL),
  (300,'Rescue',1,'Staff'),(500,'Boots',1,NULL),(750,'Energy Drop',1,NULL),
