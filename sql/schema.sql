@@ -123,6 +123,49 @@ CREATE TABLE IF NOT EXISTS terrain_types (
     pattern     TEXT NOT NULL DEFAULT 'solid'
 );
 
+-- =========================================================
+-- PLAYING A CHAPTER
+-- A chapter is a *setup*, authored once in the map editor. A battle is one
+-- attempt at it, and it is where game state lives: current HP, who has moved,
+-- what turn it is. Soft-resetting is starting a new battle, which is why
+-- history keys on the position rather than on the battle row.
+-- =========================================================
+CREATE TABLE IF NOT EXISTS battles (
+    id          INTEGER PRIMARY KEY,
+    chapter_id  INTEGER NOT NULL REFERENCES chapters(id),
+    label       TEXT NOT NULL DEFAULT 'attempt',
+    turn        INTEGER NOT NULL DEFAULT 1,
+    phase       TEXT NOT NULL DEFAULT 'player',   -- player|enemy
+    status      TEXT NOT NULL DEFAULT 'active',   -- active|cleared|lost
+    seed        INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS battle_units (
+    id          INTEGER PRIMARY KEY,
+    battle_id   INTEGER NOT NULL REFERENCES battles(id),
+    side        TEXT NOT NULL,                    -- player|enemy
+    source_id   INTEGER,                          -- chapter_players / enemies row
+    name        TEXT NOT NULL,
+    x           INTEGER NOT NULL, y INTEGER NOT NULL,
+    cur_hp      INTEGER NOT NULL,
+    moved       INTEGER NOT NULL DEFAULT 0,
+    alive       INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_battle_units ON battle_units(battle_id);
+
+CREATE TABLE IF NOT EXISTS battle_log (
+    id          INTEGER PRIMARY KEY,
+    battle_id   INTEGER NOT NULL REFERENCES battles(id),
+    turn        INTEGER NOT NULL,
+    phase       TEXT NOT NULL,
+    actor       TEXT NOT NULL DEFAULT '',
+    verb        TEXT NOT NULL,
+    detail      TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_battle_log ON battle_log(battle_id, id);
+
 -- Undo stack for the map editor. One row per mutating edit, holding the state
 -- as it was BEFORE that edit, so restoring the newest row undoes the last
 -- thing you did. Whole-map snapshots rather than inverse operations: a

@@ -9,8 +9,10 @@ the library, not here.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
+import random
 import sys
 
 from flask import Flask, g, redirect, render_template, request, url_for
@@ -18,7 +20,7 @@ from flask import Flask, g, redirect, render_template, request, url_for
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from feaw import ai, analysis as fanalysis, db, position, targets  # noqa: E402
-from feaw import team, threat  # noqa: E402
+from feaw import battle as fbattle, team, threat  # noqa: E402
 from feaw.entities import (DIFFICULTIES, MODES, Combatant, Config,  # noqa: E402
                            Pair, Ruleset, Weapon)
 from feaw.threat import DEFAULT_TERRAIN, EnemyOnMap, Grid, MapObject  # noqa: E402
@@ -478,6 +480,257 @@ def fill_map(cid):
              for y in range(ch["height"] or 10) for x in range(ch["width"] or 15)])
     c.commit()
     return grid_fragment(cid, tool=tool)
+
+
+# ---------------------------------------------------------------- playing it
+def battle_state(cid, bid):
+    """Live units for a battle, as the library's own map objects.
+
+    Stats and skills come from the chapter setup; position and current HP come
+    from the battle. That split is the point: editing a unit's Speed in the
+    map editor should affect the fight you are in, but moving it should not
+    rewrite the chapter.
+    """
+    setup_players = {p.name: p for p in load_players(cid)}
+    setup_enemies = {e.label: e for e in load_enemies(cid)}
+    state = fbattle.BattleState()
+    row = db.battle_row(con(), bid)
+    state.turn, state.phase = row["turn"], row["phase"]
+
+    for u in db.battle_units(con(), bid):
+        src = (setup_players if u["side"] == "player" else setup_enemies).get(
+            u["name"])
+        if src is None:
+            continue                      # deleted from the setup mid-battle
+        live = copy.deepcopy(src)
+        live.pos = (u["x"], u["y"])
+        live.pair.lead.hp = u["cur_hp"]
+        if not u["alive"]:
+            live.pair.lead.hp = 0
+        if u["side"] == "player":
+            if u["moved"]:
+                state.moved.add(u["name"])
+            state.players.append(live)
+        else:
+            state.enemies.append(live)
+    return state
+
+
+def persist_state(bid, state):
+    c = con()
+    for side, units in (("player", state.players), ("enemy", state.enemies)):
+        for u in units:
+            name = getattr(u, "name", None) or u.label
+            db.save_unit_state(c, bid, side, name, x=u.pos[0], y=u.pos[1],
+                               cur_hp=u.pair.lead.hp, alive=u.pair.lead.alive,
+                               moved=(name in state.moved) if side == "player"
+                               else None)
+    c.commit()
+
+
+def battle_policy():
+    rules = ruleset()
+    return ai.AIPolicy(kill_check_ignores_luna_plus=rules.lunatic_plus)
+
+
+def play_fragment(cid, bid, selected=None, message=""):
+    state = battle_state(cid, bid)
+    grid = load_grid(cid)
+    row = db.battle_row(con(), bid)
+
+    moves, targets = {}, []
+    me = next((p for p in state.living_players() if p.name == selected), None)
+    if me is not None and me.name not in state.moved:
+        setup = next((r for r in con().execute(
+            "SELECT name, mov, movement_type FROM chapter_players "
+            "WHERE chapter_id=? AND name=?", (cid, me.name))), None)
+        moves = fbattle.legal_moves(
+            me, grid, state.living_players(), state.living_enemies(),
+            mov=(setup["mov"] if setup else 5) or 5,
+            movement_type=(setup["movement_type"] if setup else "foot") or "foot")
+    if me is not None:
+        targets = [state.living_enemies()[i].label for i in
+                   fbattle.attackable_from(me.pos, me.pair.lead.weapon,
+                                           state.living_enemies(), grid)]
+
+    outlook = fbattle.forecast_phase(state, grid, cfg(), battle_policy(),
+                                     trials=400, seed=row["seed"])
+    return render_template(
+        "_play.html", cid=cid, bid=bid, state=state, row=row,
+        rows=play_cells(cid, state, grid, moves, selected),
+        selected=selected, moves=moves, targets=targets, outlook=outlook,
+        log=db.battle_log(con(), bid, limit=40), message=message,
+        outcome=state.outcome())
+
+
+def play_cells(cid, state, grid, moves, selected):
+    """Grid cells for the battle board -- live positions, not the setup."""
+    danger = threat.danger_map(state.living_enemies(), grid)
+    epos = {e.pos: e for e in state.living_enemies()}
+    ppos = {p.pos: p for p in state.living_players()}
+    glyphs = short_labels([p.name for p in state.players]
+                          + [e.label for e in state.enemies])
+    rows = []
+    for y in range(grid.height):
+        row = []
+        for x in range(grid.width):
+            t = (x, y)
+            terr = grid.terrain(t)
+            unit = ppos.get(t)
+            foe = epos.get(t)
+            row.append({
+                "x": x, "y": y, "terrain": terr.name,
+                "threat": len(danger.get(t, ())),
+                "player": unit, "enemy": foe,
+                "glyph": glyphs.get(unit.name) if unit else
+                         glyphs.get(foe.label) if foe else None,
+                "hp": (unit or foe).pair.lead.hp if (unit or foe) else None,
+                "hp_max": (unit or foe).pair.lead.hp_max if (unit or foe) else None,
+                "moved": bool(unit and unit.name in state.moved),
+                "selected": bool(unit and unit.name == selected),
+                "reach": t in moves,
+                "impassable": terr.cost_for("foot") >= threat.IMPASSABLE,
+            })
+        rows.append(row)
+    return rows
+
+
+@app.route("/chapter/<int:cid>/play")
+def play(cid):
+    row = db.active_battle(con(), cid)
+    return render_template("play.html", **page_context(cid, "play"),
+                           bid=row["id"] if row else None,
+                           play_html=play_fragment(cid, row["id"]) if row else "")
+
+
+@app.route("/chapter/<int:cid>/play/start", methods=["POST"])
+def play_start(cid):
+    if not load_players(cid):
+        return play_fragment_or_empty(cid, "Place at least one player unit on "
+                                           "the map before starting a battle.")
+    bid = db.start_battle(con(), cid, seed=int(request.form.get("seed") or 1))
+    return play_fragment(cid, bid, message="Battle started. Turn 1, your phase.")
+
+
+def play_fragment_or_empty(cid, message):
+    row = db.active_battle(con(), cid)
+    if row is None:
+        return render_template("_play.html", cid=cid, bid=None, message=message,
+                               state=None)
+    return play_fragment(cid, row["id"], message=message)
+
+
+@app.route("/chapter/<int:cid>/play/select", methods=["POST"])
+def play_select(cid):
+    bid = int(request.form["bid"])
+    return play_fragment(cid, bid, selected=request.form.get("unit"))
+
+
+@app.route("/chapter/<int:cid>/play/move", methods=["POST"])
+def play_move(cid):
+    bid = int(request.form["bid"])
+    name = request.form.get("unit", "")
+    tile = (int(request.form["x"]), int(request.form["y"]))
+    state = battle_state(cid, bid)
+    grid = load_grid(cid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    if me is None or name in state.moved:
+        return play_fragment(cid, bid, message="That unit has already acted.")
+
+    setup = con().execute("SELECT mov, movement_type FROM chapter_players "
+                          "WHERE chapter_id=? AND name=?", (cid, name)).fetchone()
+    legal = fbattle.legal_moves(me, grid, state.living_players(),
+                                state.living_enemies(),
+                                mov=(setup["mov"] if setup else 5) or 5,
+                                movement_type=(setup["movement_type"]
+                                               if setup else "foot") or "foot")
+    if tile not in legal:
+        return play_fragment(cid, bid, selected=name,
+                             message="Out of range for this unit.")
+    ev = fbattle.move_unit(me, tile, grid, state.turn)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(state.phase, state.turn, ev.actor, ev.verb,
+                                ev.detail)])
+    con().commit()
+    return play_fragment(cid, bid, selected=name)
+
+
+@app.route("/chapter/<int:cid>/play/attack", methods=["POST"])
+def play_attack(cid):
+    bid = int(request.form["bid"])
+    name = request.form.get("unit", "")
+    target = request.form.get("target", "")
+    state = battle_state(cid, bid)
+    grid = load_grid(cid)
+    row = db.battle_row(con(), bid)
+    me = next((p for p in state.living_players() if p.name == name), None)
+    foe = next((e for e in state.living_enemies() if e.label == target), None)
+    if me is None or foe is None:
+        return play_fragment(cid, bid, message="Nothing to attack.")
+
+    rng_band = max(1, threat.manhattan(me.pos, foe.pos))
+    fbattle.apply_terrain(me.pair, me.pos, grid)
+    fbattle.apply_terrain(foe.pair, foe.pos, grid)
+    # Seeded on the battle, turn and actor so a page refresh cannot reroll a
+    # fight you already fought -- but two different attacks still differ.
+    rng = random.Random(hash((row["seed"], state.turn, name, target)) & 0xffffffff)
+    events = fbattle.resolve_attack(me, foe, cfg(), rng, state.turn,
+                                    fbattle.PLAYER, rng_band)
+    state.moved.add(name)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(fbattle.PLAYER, e.turn, e.actor, e.verb, e.detail)
+                               for e in events])
+    con().commit()
+    _settle(cid, bid, state)
+    return play_fragment(cid, bid, message=" · ".join(e.detail for e in events))
+
+
+@app.route("/chapter/<int:cid>/play/wait", methods=["POST"])
+def play_wait(cid):
+    bid = int(request.form["bid"])
+    name = request.form.get("unit", "")
+    state = battle_state(cid, bid)
+    state.moved.add(name)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(state.phase, state.turn, name, "wait", "")])
+    con().commit()
+    return play_fragment(cid, bid)
+
+
+@app.route("/chapter/<int:cid>/play/endturn", methods=["POST"])
+def play_endturn(cid):
+    bid = int(request.form["bid"])
+    state = battle_state(cid, bid)
+    grid = load_grid(cid)
+    row = db.battle_row(con(), bid)
+    events = fbattle.play_enemy_phase(
+        state.living_enemies(), state.living_players(), grid, cfg(),
+        battle_policy(), seed=row["seed"] + state.turn, turn=state.turn)
+    persist_state(bid, state)
+    db.log_events(con(), bid, [(fbattle.ENEMY, e.turn, e.actor, e.verb, e.detail)
+                               for e in events])
+    con().commit()
+    if not _settle(cid, bid, state):
+        db.advance_turn(con(), bid)
+    fell = [e.actor for e in events if e.verb == "fell"]
+    return play_fragment(cid, bid, message=(
+        "Lost " + ", ".join(fell) if fell else "Enemy phase resolved, everyone lived."))
+
+
+def _settle(cid, bid, state):
+    """Close the battle and record the attempt if it is over. True if it is."""
+    result = state.outcome()
+    if result is None:
+        return False
+    db.finish_battle(con(), bid, result)
+    pos = position.from_map_state(str(chapter_row(cid)["number"]), state.turn,
+                                  state.players, state.enemies)
+    lost = [p.name for p in state.players if not p.pair.lead.alive]
+    position.PositionStore(con()).record(
+        pos, "cleared" if result == "cleared" else "unit_lost",
+        turns_to_clear=state.turn if result == "cleared" else None,
+        unit_lost=", ".join(lost), note="auto-recorded from play")
+    return True
 
 
 @app.route("/chapter/<int:cid>/undo", methods=["POST"])

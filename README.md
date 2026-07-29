@@ -10,13 +10,14 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 151 passed
+uv run pytest                        # 169 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
+uv run python tests/test_play.py     # 18/18  moving, attacking, enemy phase, battle
 
 uv run python demo.py                # combat scenarios + L+ skill draw sweep
 uv run python demo_map.py            # danger overlay + safe-tile ranking
@@ -95,13 +96,14 @@ feaw/ai.py         enemy target selection, phase planning, policy calibration
 feaw/position.py   canonical position serialisation, hashing, outcome store
 feaw/targets.py    stat breakpoints and exact binomial odds of reaching them
 feaw/team.py       pairing evaluation and deployment selection
+feaw/battle.py     playing a chapter: moves, attacks, live enemy phase
 feaw/db.py         loaders, L+ skill reroll, ruleset, column migrations
 web/app.py         Flask + htmx level editor and analysis workbench
 web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 151 tests
+tests/             one file per layer, 169 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -213,6 +215,45 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## Playing a chapter (v6)
+
+Every other module answers a question about a *frozen* position. `battle.py`
+lets the position change: select a unit, see where it can go, move it, attack,
+end the turn, and the enemy phase rolls for real with damage applied.
+
+The distinction that makes this coherent: **a chapter is a setup, a battle is
+one attempt at it.** The map editor authors terrain, spawn points and rosters
+once. A battle holds the game state — current HP, who has acted, what turn it
+is — and starting a new one *is* the soft reset. Stats and skills are read
+from the chapter setup every time state is loaded, so fixing a unit's Speed in
+the editor affects the fight you are in without rewriting the chapter.
+
+The number to watch is **"if the enemy phase ran now"**, recomputed after every
+single move. That is the whole game on Lunatic: a player phase is finished when
+that table is acceptable, not when you have run out of units to move.
+
+Two deliberate properties:
+
+- **One code path.** The enemy phase you are shown beforehand and the one that
+  actually happens both come from `ai.plan_enemy_phase`. When they disagree it
+  is the dice, not two different models.
+- **Seeded.** A battle carries a seed, and an attack is seeded on
+  (battle, turn, actor, target). Refreshing the page cannot reroll a fight you
+  already fought, and replaying an attempt with the same seed reproduces it —
+  which is what makes comparing two plans a comparison rather than noise.
+
+Clearing or wiping closes the battle and records the attempt to the position
+store automatically, so the empirical history builds itself while you play
+instead of needing two clicks you will forget.
+
+`battle.py` imports no database. It takes the same `UnitOnMap`/`EnemyOnMap`
+objects the rest of the library uses, mutates them, and returns events; `db.py`
+and `web/app.py` do the storing.
+
+Not modelled yet: pair-up on the map, staves and healing, trading, reinforcement
+spawn turns, and objectives other than rout (`BattleState.outcome` only knows
+rout — a seize map ends when you say it does).
 
 ## Ruleset — which game you are actually playing (v5)
 

@@ -1,0 +1,145 @@
+{% if state is none %}
+<div class="empty">{{ message }}</div>
+{% else %}
+
+<div class="brushbar playbar">
+  <div class="turnstate">
+    <span class="turnbadge">Turn {{ state.turn }}</span>
+    <span class="phasebadge">{{ 'your phase' if state.phase == 'player' else 'enemy phase' }}</span>
+    <span class="meta">{{ state.living_players()|length }} alive · {{ state.living_enemies()|length }} enemies · {{ state.unmoved()|length }} still to act</span>
+    <span class="spacer"></span>
+    {% if outcome %}
+    <span class="pill {{ 'ok' if outcome == 'cleared' else 'bad' }}">{{ 'chapter cleared' if outcome == 'cleared' else 'run lost' }}</span>
+    <form hx-post="{{ url_for('play_start', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="seed" value="{{ row['seed'] }}">
+      <button class="primary">Start over</button>
+    </form>
+    {% else %}
+    <form hx-post="{{ url_for('play_endturn', cid=cid) }}" hx-target="#play" class="inline-del"
+          hx-confirm="End your phase? The enemy phase rolls for real and damage is applied.">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <button class="caution">End turn → enemy phase</button>
+    </form>
+    <form hx-post="{{ url_for('play_start', cid=cid) }}" hx-target="#play" class="inline-del"
+          hx-confirm="Restart this chapter from its setup? The current attempt is abandoned.">
+      <input type="hidden" name="seed" value="{{ row['seed'] }}">
+      <button>Reset</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if message %}<p class="note playmsg">{{ message }}</p>{% endif %}
+
+  <div class="unitstrip">
+    {% for p in state.players %}
+    <form hx-post="{{ url_for('play_select', cid=cid) }}" hx-target="#play" class="unitchip">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ p.name }}">
+      <button type="submit"
+              class="{{ 'sel' if p.name == selected }}{{ ' spent' if p.name in state.moved }}{{ ' dead' if not p.pair.lead.alive }}"
+              {% if not p.pair.lead.alive %}disabled{% endif %}>
+        {{ p.name }}
+        <span class="hp">{{ p.pair.lead.hp }}/{{ p.pair.lead.hp_max }}</span>
+      </button>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="playgrid">
+  <div class="mapcol">
+    <div class="map" role="grid" aria-label="battle map">
+      {% for row in rows %}
+      <div class="map-row" role="row">
+        {% for c in row %}
+        <button class="cell t{{ c.threat if c.threat < 5 else 5 }} {{ c.terrain }}{% if c.terrain != 'plain' %} marked{% endif %}{% if c.impassable %} impassable{% endif %}{% if c.reach %} reach{% endif %}{% if c.selected %} sel{% endif %}"
+                role="gridcell"
+                {% if c.reach and selected %}
+                hx-post="{{ url_for('play_move', cid=cid) }}"
+                hx-vals='{"bid": {{ bid }}, "unit": "{{ selected }}", "x": {{ c.x }}, "y": {{ c.y }}}'
+                hx-target="#play"
+                {% elif c.player and c.player.pair.lead.alive %}
+                hx-post="{{ url_for('play_select', cid=cid) }}"
+                hx-vals='{"bid": {{ bid }}, "unit": "{{ c.player.name }}"}'
+                hx-target="#play"
+                {% endif %}
+                title="({{ c.x }},{{ c.y }}) {{ c.terrain }} · {{ c.threat }} threat{% if c.player %} · {{ c.player.name }} {{ c.hp }}/{{ c.hp_max }}{% elif c.enemy %} · {{ c.enemy.label }} {{ c.hp }}/{{ c.hp_max }}{% endif %}{% if c.reach %} · reachable{% endif %}">
+          {% if c.player or c.enemy %}
+          <span class="hpbar {{ 'ally' if c.player else 'foe' }}"
+                style="width: {{ ((c.hp / c.hp_max) * 100)|round|int if c.hp_max else 0 }}%"></span>
+          {% endif %}
+          {% if c.player %}<span class="glyph player {{ 'spent' if c.moved }}">{{ c.glyph }}</span>
+          {% elif c.enemy %}<span class="glyph enemy">{{ c.glyph }}</span>
+          {% elif c.reach %}<span class="reachdot"></span>
+          {% elif c.threat %}<span class="glyph" style="color:#8a94a8">{{ c.threat }}</span>
+          {% endif %}
+        </button>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="legend">
+      <span><span class="swatch" style="background:var(--d0)"></span>0 threats</span>
+      <span><span class="swatch" style="background:var(--d5)"></span>5+</span>
+      <span><span class="swatch" style="background:#2a4a63"></span>reachable</span>
+      <span>bar across the top of a unit is its current HP</span>
+    </div>
+  </div>
+
+  <div class="playside">
+    {% if selected %}
+    <h2>{{ selected }}</h2>
+    {% if targets %}
+    <p class="eyebrow">In reach</p>
+    {% for t in targets %}
+    <form hx-post="{{ url_for('play_attack', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <input type="hidden" name="target" value="{{ t }}">
+      <span>{{ t }}</span>
+      <button class="primary">Attack</button>
+    </form>
+    {% endfor %}
+    {% else %}
+    <p class="note">Nothing in weapon range from here. Move first — reachable tiles are lit on the map.</p>
+    {% endif %}
+    <form hx-post="{{ url_for('play_wait', cid=cid) }}" hx-target="#play" style="margin-top:10px">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <input type="hidden" name="unit" value="{{ selected }}">
+      <button>Wait (end this unit's turn)</button>
+    </form>
+    {% else %}
+    <p class="note">Click one of your units — on the map or in the strip above — to see where it can go and what it can hit.</p>
+    {% endif %}
+
+    <h2>If the enemy phase ran now</h2>
+    {% if outlook %}
+    <table>
+      <tr><th>Unit</th><th class="num">attackers</th><th class="num">survives</th><th class="num">exp HP</th></tr>
+      {% for name, o in outlook.items() %}
+      <tr>
+        <td>{{ name }}</td>
+        <td class="num" style="color:var(--dim)">{{ o.attackers }}</td>
+        <td class="num"><span class="pill {{ 'ok' if o.survival > 0.98 else ('warn' if o.survival > 0.8 else 'bad') }}">{{ (o.survival*100)|round(1) }}%</span></td>
+        <td class="num">{{ o.expected_hp|round(1) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="note">Recomputed after every move. A player phase is finished when you are happy with this table — that is the whole game on Lunatic.</p>
+    {% else %}
+    <p class="note">Nothing can reach anyone right now.</p>
+    {% endif %}
+
+    <h2>Log</h2>
+    <div class="battlelog">
+      {% for e in log %}
+      <div class="logline {{ e['phase'] }}">
+        <span class="t">T{{ e['turn'] }}</span>
+        <span class="a">{{ e['actor'] }}</span>
+        <span class="v">{{ e['verb'] }}</span>
+        <span class="d">{{ e['detail'] }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}

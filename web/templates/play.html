@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="mapwork">
+  <div id="play">{{ play_html|safe }}</div>
+  {% if not bid %}
+  <div class="brushbar">
+    <p class="eyebrow">No battle running</p>
+    <div class="empty">
+      The <strong>Map</strong> section defines the chapter — terrain, spawn points, rosters.
+      A <strong>battle</strong> is one attempt at it, and it is where the game state lives:
+      current HP, who has moved, what turn it is. Starting a new battle is the soft reset.
+    </div>
+    <form hx-post="{{ url_for('play_start', cid=cid) }}" hx-target="#play"
+          class="row" style="margin-top:14px;max-width:360px">
+      <input name="seed" type="number" value="1" title="RNG seed">
+      <button class="primary">Start battle</button>
+    </form>
+    <p class="note">The seed fixes the dice, so the same attempt replays identically — which is what makes comparing two plans meaningful rather than noisy.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

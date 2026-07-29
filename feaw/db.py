@@ -170,6 +170,93 @@ def enemy_skill_pool(con: sqlite3.Connection, ruleset: Ruleset) -> List[str]:
             else fixed_skill_pool(con))
 
 
+# -------------------------------------------------------------------- battle
+def active_battle(con: sqlite3.Connection, cid: int) -> Optional[sqlite3.Row]:
+    return con.execute(
+        "SELECT * FROM battles WHERE chapter_id = ? AND status = 'active' "
+        "ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+
+
+def battle_row(con: sqlite3.Connection, bid: int) -> Optional[sqlite3.Row]:
+    return con.execute("SELECT * FROM battles WHERE id = ?", (bid,)).fetchone()
+
+
+def start_battle(con: sqlite3.Connection, cid: int, seed: int = 1) -> int:
+    """Copy the chapter's setup into a fresh battle and make it the active one.
+
+    Any battle still open on this chapter is closed first. Starting over IS
+    the soft reset, so there is deliberately no confirmation and no merge --
+    the old attempt stays in the table as history.
+    """
+    con.execute("UPDATE battles SET status = 'abandoned' "
+                "WHERE chapter_id = ? AND status = 'active'", (cid,))
+    cur = con.execute("INSERT INTO battles (chapter_id, seed) VALUES (?,?)",
+                      (cid, seed))
+    bid = cur.lastrowid
+    for r in con.execute("SELECT id, name, hp, x, y FROM chapter_players "
+                         "WHERE chapter_id = ? ORDER BY id", (cid,)):
+        con.execute(
+            "INSERT INTO battle_units (battle_id, side, source_id, name, x, y, "
+            "cur_hp) VALUES (?,'player',?,?,?,?,?)",
+            (bid, r["id"], r["name"], r["x"], r["y"], r["hp"] or 20))
+    for r in con.execute("SELECT id, label, hp, x, y FROM enemies "
+                         "WHERE chapter_id = ? ORDER BY id", (cid,)):
+        con.execute(
+            "INSERT INTO battle_units (battle_id, side, source_id, name, x, y, "
+            "cur_hp) VALUES (?,'enemy',?,?,?,?,?)",
+            (bid, r["id"], r["label"] or f"E{r['id']}", r["x"], r["y"],
+             r["hp"] or 25))
+    log_events(con, bid, [("player", 1, "", "phase", "battle started")])
+    con.commit()
+    return bid
+
+
+def battle_units(con: sqlite3.Connection, bid: int) -> List[sqlite3.Row]:
+    return con.execute("SELECT * FROM battle_units WHERE battle_id = ? "
+                       "ORDER BY side DESC, id", (bid,)).fetchall()
+
+
+def save_unit_state(con: sqlite3.Connection, bid: int, side: str, name: str, *,
+                    x: int, y: int, cur_hp: int, alive: bool,
+                    moved: Optional[bool] = None) -> None:
+    sets = "x=?, y=?, cur_hp=?, alive=?"
+    args = [x, y, max(0, cur_hp), int(alive)]
+    if moved is not None:
+        sets += ", moved=?"
+        args.append(int(moved))
+    args += [bid, side, name]
+    con.execute(f"UPDATE battle_units SET {sets} "
+                "WHERE battle_id=? AND side=? AND name=?", args)
+
+
+def log_events(con: sqlite3.Connection, bid: int, events) -> None:
+    """`events` is an iterable of (phase, turn, actor, verb, detail)."""
+    con.executemany(
+        "INSERT INTO battle_log (battle_id, turn, phase, actor, verb, detail) "
+        "VALUES (?,?,?,?,?,?)",
+        [(bid, turn, phase, actor, verb, detail)
+         for phase, turn, actor, verb, detail in events])
+
+
+def battle_log(con: sqlite3.Connection, bid: int,
+               limit: int = 60) -> List[sqlite3.Row]:
+    rows = con.execute("SELECT * FROM battle_log WHERE battle_id = ? "
+                       "ORDER BY id DESC LIMIT ?", (bid, limit)).fetchall()
+    return list(reversed(rows))
+
+
+def advance_turn(con: sqlite3.Connection, bid: int) -> None:
+    con.execute("UPDATE battles SET turn = turn + 1, phase = 'player' "
+                "WHERE id = ?", (bid,))
+    con.execute("UPDATE battle_units SET moved = 0 WHERE battle_id = ?", (bid,))
+    con.commit()
+
+
+def finish_battle(con: sqlite3.Connection, bid: int, status: str) -> None:
+    con.execute("UPDATE battles SET status = ? WHERE id = ?", (status, bid))
+    con.commit()
+
+
 # ---------------------------------------------------------------------- undo
 # The four tables the map editor can change. Order matters on restore only in
 # that they are independent -- none references another.

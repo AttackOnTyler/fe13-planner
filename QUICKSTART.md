@@ -33,7 +33,7 @@ htmx is vendored in `web/static/`, so the app works with no internet.
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 151 passed
+uv run pytest                    # 169 passed
 ```
 
 ```bash
@@ -128,6 +128,30 @@ chapter, and you never do it again for that chapter.
    Set AI correctly: `aggressive` charges, `stationary` never moves. Getting
    this wrong is the single biggest source of wrong danger zones.
 5. **Save nothing.** Every click already wrote to SQLite.
+
+## Workflow P — actually play the chapter
+
+**Play** is where the game state lives. Map defines the chapter; Play is one
+attempt at it.
+
+1. **Start battle.** Copies the setup — positions, HP, rosters — into a live
+   battle at turn 1. The seed fixes the dice, so the same attempt replays
+   identically and comparing two plans is a comparison rather than noise.
+2. **Click a unit** (on the map or in the strip). Reachable tiles light up,
+   accounting for terrain cost, your movement class, allies you can pass
+   through but not stop on, and enemies who block outright.
+3. **Click a lit tile to move there.** Anything in weapon range appears on the
+   right; Attack rolls it for real and applies the damage both ways.
+4. **Watch "if the enemy phase ran now."** It recomputes after every move.
+   This is the whole game on Lunatic — a player phase is done when that table
+   is acceptable, not when you have run out of units to move.
+5. **End turn.** The enemy phase plans and rolls for real: enemies close,
+   swing, and HP comes off. The log records every step.
+
+Clearing the map or losing everyone closes the battle and banks the attempt to
+the position store automatically, so history accumulates while you play.
+
+Starting a new battle *is* the soft reset. The old attempt stays as history.
 
 ## Workflow B — plan a turn (every reset)
 
