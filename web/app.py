@@ -816,6 +816,7 @@ def play_fragment(cid, bid, selected=None, message=""):
                         staged=(staged_unit, staged_tile)),
         selected=selected, moves=moves, targets=targets, outlook=outlook,
         staged_tile=staged_tile if staged_unit == selected else None,
+        rewindable=db.rewindable_turns(con(), bid),
         neighbours=neighbours, pack=pack, paired=paired,
         convoy=db.inventory(con(), db.CONVOY),
         log=db.battle_log(con(), bid, limit=40), message=message,
@@ -946,6 +947,25 @@ def play_move(cid):
                              message="Out of range for this unit.")
     db.set_pending(con(), bid, name, tile)
     return play_fragment(cid, bid, selected=name)
+
+
+@app.route("/chapter/<int:cid>/play/rewind", methods=["POST"])
+def play_rewind(cid):
+    """Put the board back to the start of a turn you have already played.
+
+    Distinct from restarting the battle, which throws away every turn. This is
+    the move a planner actually wants: take the turn, watch the enemy phase,
+    dislike it, take the turn again.
+    """
+    bid = int(request.form["bid"])
+    want = request.form.get("turn")
+    turn = db.restart_turn(con(), bid, int(want) if want else None)
+    if turn is None:
+        return play_fragment(cid, bid,
+                             message="No saved state for that turn.")
+    return play_fragment(cid, bid,
+                         message=f"Rewound to the start of turn {turn}. "
+                                 f"Everything after it is undone.")
 
 
 @app.route("/chapter/<int:cid>/play/cancel", methods=["POST"])

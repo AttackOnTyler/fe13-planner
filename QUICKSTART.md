@@ -34,7 +34,7 @@ htmx is vendored in `web/static/`, so the app works with no internet.
 Check the engine independently of the UI:
 
 ```bash
-uv run pytest                    # 219 passed
+uv run pytest                    # 225 passed
 ```
 
 ```bash
@@ -148,6 +148,9 @@ attempt at it.
    is acceptable, not when you have run out of units to move.
 5. **End turn.** The enemy phase plans and rolls for real: enemies close,
    swing, and HP comes off. The log records every step.
+6. **Didn't like it? Rewind.** Pick a turn and hit Rewind: positions, HP, who
+   had acted and the log all go back to the start of that turn. *Restart
+   chapter* is the bigger hammer — it throws away every turn.
 
 Clearing the map or losing everyone closes the battle and banks the attempt to
 the position store automatically, so history accumulates while you play.

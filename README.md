@@ -10,14 +10,14 @@ probability it survives and what the bad tail looks like.
 
 ```
 uv sync --extra dev
-uv run pytest                        # 219 passed
+uv run pytest                        # 225 passed
 
 uv run python tests/test_combat.py   # 29/29  combat, procs, dual system, EXP
 uv run python tests/test_threat.py   # 19/19  movement, threat ranges, Pair Up
 uv run python tests/test_ai.py       # 16/16  AI targeting, map objects
 uv run python tests/test_planning.py # 19/19  position hashing, breakpoints, team
 uv run python tests/test_web.py      # 68/68  editor, palette, weapons, forecast, undo
-uv run python tests/test_play.py     # 23/23  staged moves, attacking, enemy phase, battle
+uv run python tests/test_play.py     # 29/29  staged moves, attacks, enemy phase, rewind
 uv run python tests/test_roster.py   # 22/22  characters, runs, snapshots, prefill
 uv run python tests/test_items.py    # 23/23  items, packs, convoy, trading, pair/separate
 
@@ -105,7 +105,7 @@ web/templates/     index + htmx fragments (_grid, _readout, _team, _targets,
                    _history)
 web/static/        app.css, vendored htmx.min.js
 web/seed_demo.py   writes a sketch chapter so the editor opens on something
-tests/             one file per layer, 219 tests
+tests/             one file per layer, 225 tests
 ```
 
 `combat.py` never imports `db.py`, and `web/app.py` contains no analysis logic.
@@ -217,6 +217,24 @@ layer, which nothing calls. The *editor* path (`chapter_players` / `enemies`)
 does not touch `classes` and works. The Pair Up class modifiers that combat
 actually needs are sourced and live in `pairup.CLASS_PAIRUP_BONUS`, all 45 of
 them, not in SQLite.
+
+## Rewinding a turn (v10)
+
+Restarting the battle worked -- it put positions, HP, turn and log back to the
+setup -- but it was the wrong granularity and on a map where nothing has taken
+damage yet it looks like it did nothing at all.
+
+**Rewind** takes the board back to the start of any turn you have played.
+`battle_snapshots` records the state as each player phase begins, and
+restoring one truncates the log to that moment rather than leaving ghost
+entries: those actions did not happen in the timeline you are now in, and a
+log that claims otherwise is worse than no log. Turns *after* the one you went
+back to are dropped, because you are on a new branch.
+
+This is the move a planner actually wants -- take the turn, watch the enemy
+phase, dislike it, take the turn again -- and it is what the position store
+has always been measuring. **Restart chapter** is still there, relabelled and
+styled as the destructive option it is.
 
 ## Staged moves, and pair-up in the right direction (v9)
 

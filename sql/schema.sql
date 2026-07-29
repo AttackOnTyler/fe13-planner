@@ -253,6 +253,21 @@ CREATE TABLE IF NOT EXISTS battle_units (
 );
 CREATE INDEX IF NOT EXISTS idx_battle_units ON battle_units(battle_id);
 
+-- The state at the START of a player phase, taken every turn. Rewinding a
+-- turn is the single most useful thing a planner can do -- you take the turn,
+-- watch the enemy phase, and want the turn back. Distinct from restarting the
+-- battle, which throws away every turn.
+CREATE TABLE IF NOT EXISTS battle_snapshots (
+    id            INTEGER PRIMARY KEY,
+    battle_id     INTEGER NOT NULL REFERENCES battles(id),
+    turn          INTEGER NOT NULL,
+    units         TEXT NOT NULL,     -- json of battle_units at that moment
+    log_watermark INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_battle_snapshots
+    ON battle_snapshots(battle_id, turn);
+
 CREATE TABLE IF NOT EXISTS battle_log (
     id          INTEGER PRIMARY KEY,
     battle_id   INTEGER NOT NULL REFERENCES battles(id),

@@ -419,6 +419,7 @@ def start_battle(con: sqlite3.Connection, cid: int, seed: int = 1) -> int:
              r["hp"] or 25))
     log_events(con, bid, [("player", 1, "", "phase", "battle started")])
     con.commit()
+    snapshot_turn(con, bid)          # turn 1 is rewindable too
     return bid
 
 
@@ -456,6 +457,73 @@ def battle_log(con: sqlite3.Connection, bid: int,
     return list(reversed(rows))
 
 
+# How many turns back you can rewind. Each entry is one small json blob, so
+# this is generous; the cap exists to stop a fifty-turn defend map growing
+# without bound.
+TURN_HISTORY = 12
+
+
+def snapshot_turn(con: sqlite3.Connection, bid: int) -> None:
+    """Record the board as the player phase begins. Idempotent per turn."""
+    row = battle_row(con, bid)
+    if row is None:
+        return
+    turn = row["turn"]
+    con.execute("DELETE FROM battle_snapshots WHERE battle_id = ? AND turn = ?",
+                (bid, turn))
+    units = [dict(u) for u in battle_units(con, bid)]
+    watermark = con.execute(
+        "SELECT COALESCE(MAX(id), 0) m FROM battle_log WHERE battle_id = ?",
+        (bid,)).fetchone()["m"]
+    con.execute(
+        "INSERT INTO battle_snapshots (battle_id, turn, units, log_watermark) "
+        "VALUES (?,?,?,?)", (bid, turn, json.dumps(units), watermark))
+    con.execute(
+        "DELETE FROM battle_snapshots WHERE battle_id = ? AND id NOT IN ("
+        "SELECT id FROM battle_snapshots WHERE battle_id = ? "
+        "ORDER BY turn DESC LIMIT ?)", (bid, bid, TURN_HISTORY))
+    con.commit()
+
+
+def rewindable_turns(con: sqlite3.Connection, bid: int) -> List[int]:
+    return [r["turn"] for r in con.execute(
+        "SELECT turn FROM battle_snapshots WHERE battle_id = ? "
+        "ORDER BY turn", (bid,))]
+
+
+def restart_turn(con: sqlite3.Connection, bid: int,
+                 turn: Optional[int] = None) -> Optional[int]:
+    """Rewind to the start of `turn` (default: the current one).
+
+    The log is truncated back to that moment rather than kept: those actions
+    did not happen in the timeline you are now in, and leaving ghosts of them
+    makes the log actively misleading about what the position is.
+    """
+    if turn is None:
+        row = battle_row(con, bid)
+        turn = row["turn"] if row else 1
+    snap = con.execute(
+        "SELECT * FROM battle_snapshots WHERE battle_id = ? AND turn = ?",
+        (bid, turn)).fetchone()
+    if snap is None:
+        return None
+    con.execute("DELETE FROM battle_units WHERE battle_id = ?", (bid,))
+    for u in json.loads(snap["units"]):
+        cols = ",".join(u.keys())
+        marks = ",".join("?" * len(u))
+        con.execute(f"INSERT INTO battle_units ({cols}) VALUES ({marks})",
+                    tuple(u.values()))
+    con.execute("DELETE FROM battle_log WHERE battle_id = ? AND id > ?",
+                (bid, snap["log_watermark"]))
+    con.execute("DELETE FROM battle_snapshots WHERE battle_id = ? AND turn > ?",
+                (bid, turn))
+    con.execute("UPDATE battles SET turn = ?, phase = 'player', "
+                "status = 'active', pending_unit = '', pending_x = NULL, "
+                "pending_y = NULL WHERE id = ?", (turn, bid))
+    con.commit()
+    return turn
+
+
 def set_pending(con: sqlite3.Connection, bid: int, unit: str = "",
                 tile: Optional[tuple] = None) -> None:
     """Stage (or clear) an uncommitted destination for a unit."""
@@ -480,6 +548,7 @@ def advance_turn(con: sqlite3.Connection, bid: int) -> None:
                 "WHERE id = ?", (bid,))
     con.execute("UPDATE battle_units SET moved = 0 WHERE battle_id = ?", (bid,))
     con.commit()
+    snapshot_turn(con, bid)
 
 
 def finish_battle(con: sqlite3.Connection, bid: int, status: str) -> None:

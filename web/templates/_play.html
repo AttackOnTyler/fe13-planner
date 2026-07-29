@@ -10,6 +10,15 @@
     <span class="spacer"></span>
     {% if outcome %}
     <span class="pill {{ 'ok' if outcome == 'cleared' else 'bad' }}">{{ 'chapter cleared' if outcome == 'cleared' else 'run lost' }}</span>
+    {% if rewindable %}
+    <form hx-post="{{ url_for('play_rewind', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <select name="turn" style="width:auto">
+        {% for t in rewindable|reverse %}<option value="{{ t }}">turn {{ t }}</option>{% endfor %}
+      </select>
+      <button>↶ Rewind</button>
+    </form>
+    {% endif %}
     <form hx-post="{{ url_for('play_start', cid=cid) }}" hx-target="#play" class="inline-del">
       <input type="hidden" name="seed" value="{{ row['seed'] }}">
       <button class="primary">Start over</button>
@@ -20,10 +29,21 @@
       <input type="hidden" name="bid" value="{{ bid }}">
       <button class="caution">End turn → enemy phase</button>
     </form>
+    {% if rewindable %}
+    <form hx-post="{{ url_for('play_rewind', cid=cid) }}" hx-target="#play" class="inline-del">
+      <input type="hidden" name="bid" value="{{ bid }}">
+      <select name="turn" style="width:auto" title="rewind to the start of">
+        {% for t in rewindable|reverse %}
+        <option value="{{ t }}" {% if t == state.turn %}selected{% endif %}>turn {{ t }}</option>
+        {% endfor %}
+      </select>
+      <button>↶ Rewind</button>
+    </form>
+    {% endif %}
     <form hx-post="{{ url_for('play_start', cid=cid) }}" hx-target="#play" class="inline-del"
-          hx-confirm="Restart this chapter from its setup? The current attempt is abandoned.">
+          hx-confirm="Restart the whole chapter from turn 1? Every turn is thrown away — use Rewind to take one turn back.">
       <input type="hidden" name="seed" value="{{ row['seed'] }}">
-      <button>Reset</button>
+      <button class="caution">Restart chapter</button>
     </form>
     {% endif %}
   </div>

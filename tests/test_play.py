@@ -382,6 +382,103 @@ def test_the_outlook_recomputes_as_a_unit_moves():
     assert attackers >= 1                      # would walk into the danger zone
 
 
+# -------------------------------------------------------------- rewinding
+def test_rewinding_puts_the_turn_back():
+    """Take the turn, watch the enemy phase, dislike it, take it again."""
+    cid = chapter()
+    paint(cid, 5, 6, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "5", "y": "4"})
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    client.post(f"/chapter/{cid}/play/endturn", data={"bid": bid})
+    assert state(cid, bid).turn == 2
+
+    client.post(f"/chapter/{cid}/play/rewind", data={"bid": bid, "turn": "1"})
+    st = state(cid, bid)
+    assert st.turn == 1 and st.phase == "player"
+    assert st.players[0].pos == (5, 6)          # back where it started
+    assert st.moved == set()
+    assert st.players[0].pair.lead.hp == st.players[0].pair.lead.hp_max
+
+
+def test_rewinding_truncates_the_log_rather_than_leaving_ghosts():
+    cid = chapter()
+    paint(cid, 5, 6, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/move",
+                data={"bid": bid, "unit": "Chrom", "x": "5", "y": "4"})
+    client.post(f"/chapter/{cid}/play/wait", data={"bid": bid, "unit": "Chrom"})
+    with webapp.app.app_context():
+        assert any(r["verb"] == "move"
+                   for r in webapp.db.battle_log(webapp.con(), bid))
+    client.post(f"/chapter/{cid}/play/rewind", data={"bid": bid, "turn": "1"})
+    with webapp.app.app_context():
+        log = webapp.db.battle_log(webapp.con(), bid)
+    assert [r["verb"] for r in log] == ["phase"]     # only "battle started"
+
+
+def test_every_played_turn_is_rewindable_up_to_the_cap():
+    cid = chapter()
+    paint(cid, 1, 6, "player:", **CHROM)
+    paint(cid, 9, 1, "enemy:", **{**ENEMY, "e_ai": "stationary", "e_mov": "0"})
+    bid = start(cid)
+    for _ in range(3):
+        client.post(f"/chapter/{cid}/play/endturn", data={"bid": bid})
+    with webapp.app.app_context():
+        assert webapp.db.rewindable_turns(webapp.con(), bid) == [1, 2, 3, 4]
+    client.post(f"/chapter/{cid}/play/rewind", data={"bid": bid, "turn": "2"})
+    with webapp.app.app_context():
+        # Turns after the one you went back to are gone -- you are on a new
+        # timeline and they did not happen.
+        assert webapp.db.rewindable_turns(webapp.con(), bid) == [1, 2]
+    assert state(cid, bid).turn == 2
+
+
+def test_rewinding_undoes_damage_and_deaths():
+    cid = chapter()
+    paint(cid, 5, 3, "player:", **{**CHROM, "p_hp": "6", "p_def": "0"})
+    for x in (4, 5, 6):
+        paint(cid, x, 2, "enemy:", **{**ENEMY, "e_label": f"B{x}",
+                                      "e_str": "40"})
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/endturn", data={"bid": bid})
+    with webapp.app.app_context():
+        assert webapp.db.battle_row(webapp.con(), bid)["status"] == "lost"
+    client.post(f"/chapter/{cid}/play/rewind", data={"bid": bid, "turn": "1"})
+    with webapp.app.app_context():
+        assert webapp.db.battle_row(webapp.con(), bid)["status"] == "active"
+    st = state(cid, bid)
+    assert len(st.living_players()) == 1
+    assert st.players[0].pair.lead.hp == 6
+
+
+def test_restarting_the_battle_is_still_a_separate_thing():
+    """Rewind takes a turn back; restart throws the whole attempt away."""
+    cid = chapter()
+    paint(cid, 5, 6, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    bid = start(cid)
+    client.post(f"/chapter/{cid}/play/endturn", data={"bid": bid})
+    client.post(f"/chapter/{cid}/play/start", data={"seed": "1"})
+    with webapp.app.app_context():
+        new_bid = webapp.db.active_battle(webapp.con(), cid)["id"]
+        assert new_bid != bid
+        assert webapp.db.battle_row(webapp.con(), bid)["status"] == "abandoned"
+    assert state(cid, new_bid).turn == 1
+
+
+def test_the_rewind_control_appears_once_a_turn_has_been_recorded():
+    cid = chapter()
+    paint(cid, 5, 6, "player:", **CHROM)
+    paint(cid, 5, 2, "enemy:", **ENEMY)
+    start(cid)
+    body = client.get(f"/chapter/{cid}/play").get_data(as_text=True)
+    assert "Rewind" in body and "Restart chapter" in body
+
+
 def test_the_play_page_renders_without_a_battle():
     cid = chapter()
     paint(cid, 5, 5, "player:", **CHROM)
