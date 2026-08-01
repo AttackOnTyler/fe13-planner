@@ -132,6 +132,65 @@ def interact(obj: str) -> Dict[str, Any]:
     return {"kind": "interact", "object": obj}
 
 
+# --------------------------------------------------------------- the run
+# Between-battle entries. They live in the same log as the battles, because a
+# run is one timeline: Frederick joins, gains four levels, promotes, and
+# deploys, and asking "what was he in chapter 6" should be one fold, not a
+# join across two stores.
+RUN_KINDS = ("recruited", "level_up", "class_changed", "item_gained",
+             "item_lost", "equipped", "corrected")
+
+
+def recruited(name: str, *, chapter: str) -> Draft:
+    """A character joins. The baseline is looked up and stamped in by `Run`.
+
+    Recruitment is authored -- the game hands you the same unit every run --
+    so the payload is filled from the roster rather than passed in. It is
+    stamped onto the entry rather than referenced so the run still replays if
+    the roster file later changes.
+    """
+    return Draft("recruited", name, {"chapter": chapter})
+
+
+def level_up(name: str, *, gains: Dict[str, int]) -> Draft:
+    """Dice, so recorded. Current stats are the fold of every one of these."""
+    return Draft("level_up", name, {"gains": dict(gains)})
+
+
+def class_changed(name: str, *, to: str, gains: Dict[str, int],
+                  resets_level: bool = False) -> Draft:
+    """Promotion or reclass, with the stat change the game displayed.
+
+    The gains are entered rather than computed: promotion bonuses per class
+    pair are game data this build does not have, and inventing them is the
+    mistake the whole project is organised against.
+    """
+    return Draft("class_changed", name, {
+        "to": to, "gains": dict(gains), "resets_level": bool(resets_level)})
+
+
+def item_gained(name: str, item: str) -> Draft:
+    return Draft("item_gained", name, {"item": item})
+
+
+def item_lost(name: str, item: str) -> Draft:
+    return Draft("item_lost", name, {"item": item})
+
+
+def equipped(name: str, item: str) -> Draft:
+    return Draft("equipped", name, {"item": item})
+
+
+def corrected(seq: int, **payload: Any) -> Draft:
+    """Supersede an earlier entry's payload -- a typo, not a rewrite.
+
+    Appended rather than edited, so the original stays visible. A stat line
+    that folds can be fixed with one of these; a stored stats row would have
+    needed patching wherever it had already been copied.
+    """
+    return Draft("corrected", payload=dict(payload, seq=seq))
+
+
 # ---------------------------------------------------------------------- meta
 def rewound(*, to_turn: int) -> Draft:
     """Supersede everything from the start of `to_turn`, without deleting it."""
