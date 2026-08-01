@@ -180,7 +180,7 @@ Read off it, with no stored state anywhere:
 
 - turn = 2, side = player (last `turn_began`)
 - Chrom is riding Robin (entry 4, no `separate` since)
-- Validar is on 22 HP (fold the `strikes`)
+- Validar is on 12 HP — 39 less Robin's 16 and Chrom's Dual Strike 11
 - Robin is on 19 HP, and holds one fewer Thunder use
 - Robin has acted this turn? No — entry 5 was turn 1
 - Rewind to turn 1 = fold entries 1‑3
