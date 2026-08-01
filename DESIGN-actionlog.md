@@ -1,6 +1,7 @@
-# The action log — proposed alphabet
+# The action log — the spine of prototype 2
 
-Draft for argument, not a decision. Prototype 2's spine.
+Decided: composite entries, full path, one entry per enemy. The two questions
+left open resolved into principles rather than preferences — see §7 and §8.
 
 ---
 
@@ -65,15 +66,30 @@ agreeing with itself.
 
 ### A unit's turn — exactly one entry per unit per turn
 
-`unit_acted` / `enemy_acted` (identical shape; the side differs)
+`unit_acted` / `enemy_acted` — identical shape, one entry per acting unit.
+The enemy phase is *not* one entry: every enemy's choice has to be
+individually inspectable, because comparing what the AI did against what the
+policy predicted is the entire calibration mechanism, and it needs per-enemy
+resolution to say which switch was wrong.
 
 ```
 actor:  "Chrom"
-from:   [1,4]
-to:     [2,4]
+path:   [[1,4],[2,4]]         # every tile stepped through, origin first
 trades: [ {item, to} ]        # does not end the turn; zero or more
 action: one of ↓
 ```
+
+**Composite, one entry per unit per turn.** This is what the game actually
+commits, so "one action per unit" is structural rather than enforced — there
+is no way to express a second action for a unit in a turn, which is the class
+of bug that let pair→separate walk a unit across the board.
+
+**The whole path, not just the destination.** Vanilla FE13 has no zone of
+control and takes no damage in transit, so `to` would be sufficient *today*.
+The path is kept because it is free to record and impossible to reconstruct
+later: it answers "did I walk through a threat zone", it is what a replay
+should animate, and reinforcements arriving mid-path are a real FE13 event
+that would otherwise be unexplainable in the log.
 
 | action | payload |
 |---|---|
@@ -145,14 +161,17 @@ because the log only accepts committed actions.
 1  battle_started   authored   chapter=P seed=4419
 2  deployed         authored   Chrom@1,4  Robin@2,3
 3  turn_began       —          {n:1, side:player}
-4  unit_acted       simulated  Chrom 1,4→2,4  pair {into: Robin}
-5  unit_acted       simulated  Robin 2,3→6,3  attack Validar
-                                 strikes:[{by:Robin, hit:true, damage:16},
-                                          {by:Validar, hit:true, damage:19},
-                                          {by:Chrom, dual_strike:true, damage:11}]
+4  unit_acted       simulated  Chrom  path:[[1,4],[2,4]]
+                                 pair {into: Robin}
+5  unit_acted       observed   Robin  path:[[2,3],[3,3],[4,3],[5,3],[6,3]]
+                                 attack {target: Validar, range: 1,
+                                   strikes:[
+                                     {by:Robin,   hit:true,  damage:16, spent_use:true},
+                                     {by:Validar, hit:true,  damage:19},
+                                     {by:Chrom,   hit:true,  damage:11, dual_strike:true}]}
 6  phase_ended      —          {side: player}
 7  turn_began       —          {n:1, side:enemy}
-8  enemy_acted      simulated  Validar 12,4→12,4  wait
+8  enemy_acted      simulated  Validar path:[[12,4]]  wait
 9  phase_ended      —          {side: enemy}
 10 turn_began       —          {n:2, side:player}
 ```
@@ -162,27 +181,65 @@ Read off it, with no stored state anywhere:
 - turn = 2, side = player (last `turn_began`)
 - Chrom is riding Robin (entry 4, no `separate` since)
 - Validar is on 22 HP (fold the `strikes`)
+- Robin is on 19 HP, and holds one fewer Thunder use
 - Robin has acted this turn? No — entry 5 was turn 1
 - Rewind to turn 1 = fold entries 1‑3
 
+Note entry 5 is `observed`: that engagement was played in the real game and
+the results typed in. Entry 4 is `simulated` — the tool decided it. A
+calibration pass reads only entry 5, and scores what the model *would* have
+predicted for it.
+
 ---
 
-## Open questions
+## 7. One log per run; battles are spans within it
 
-1. **Composite `unit_acted`, or atomic `moved` / `attacked` entries?** I argue
-   composite: it matches what the game commits, makes "one action per unit"
-   structural, and makes rewind-one-unit clean. Atomic is a more orthodox
-   event log but reintroduces the staged-move ambiguity.
-2. **Path or just `from`/`to`?** Vanilla FE13 has no zone of control and no
-   damage in transit, so destination is sufficient. Storing the full path
-   costs little and might matter for a future "did you walk through a threat
-   zone" check.
-3. **One `enemy_acted` per enemy, or one `enemy_phase` per phase?** I argue
-   per enemy, symmetric with the player side — it makes the AI's choices
-   individually inspectable, which is what policy calibration needs.
-4. **Does `deployed` belong in the battle log or the run log?** It is a
-   prep-phase decision that the team builder will want to reason about across
-   chapters, which argues for the run.
-5. **Where does weapon durability tick?** It is a consequence of `strikes`,
-   so it could be derived rather than logged — but only if every weapon's uses
-   are known, which they are not yet.
+The question "does `deployed` live in the battle log or the run log" dissolves
+once you notice a battle log must be **self-contained enough to replay the
+battle** — which is impossible without knowing who deployed where. So
+`deployed` has to be in the battle's entries.
+
+But the team builder needs a cross-chapter view, and shopping, promotion,
+reclassing and support conversations happen *between* battles and belong
+nowhere in a battle log.
+
+So: **one append-only log per run.** A battle is the span between
+`battle_started` and `battle_ended`. Replaying a battle is folding that slice;
+the team builder's "who has been fielded, who is starved of EXP" is folding
+the whole thing. One spine, both views, no synchronisation between two logs
+that could disagree.
+
+Between-battle entries then have obvious homes: `purchased`, `promoted`,
+`reclassed`, `support_grew`, `forged`.
+
+## 8. Record every roll; derive everything computable
+
+Weapon durability looked like a judgement call and is not. Uses remaining is
+arithmetic over the strikes already recorded — *except* that Armsthrift
+preserves a use on a roll, and a roll cannot be derived. So each strike
+carries `spent_use: bool`, and remaining uses is
+`starting_uses − count(strikes where spent_use)`.
+
+That generalises into the rule for every future question of this shape:
+
+> **If the game rolled dice for it, record it. If it is arithmetic over
+> things already recorded, derive it.**
+
+Derived (never stored): turn, side, whose turn it is, current HP, positions,
+uses remaining, who is paired with whom, EXP totals, weapon rank progress.
+
+Recorded: hit/miss, damage rolls, crits, which proc fired, Dual Strike and
+Dual Guard, Armsthrift, level-up stat gains, the Lunatic+ skill draw.
+
+The failure mode this avoids is prototype 1's, where `cur_hp`, `moved`,
+`riding`, `partner` and `phase` were all stored *and* computable, and drifted
+apart the moment a route forgot one of them.
+
+## 9. Still open
+
+- **Weapon uses are not sourced.** Durability derives from a starting number
+  the resolver does not have for most weapons. It comes from the same place
+  Rapier's stats do: entered from the game's own screen.
+- **Level-up timing.** FE13 rolls the stat gain at the moment EXP crosses 100,
+  mid-combat. Recording it on the `unit_acted` entry that caused it is
+  probably right, but worth confirming against how it actually displays.
