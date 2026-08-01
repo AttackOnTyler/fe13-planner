@@ -18,7 +18,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import actions as A
 from .log import Entry, IllegalAction, Log
+from .avatar import (GENDERS as AV_GENDERS, AvatarConfig, AvatarError,
+                     apply_asset_flaw, load_avatar)
 from .roster import STATS, Roster
+from .state import COMBAT_STATS
 
 
 @dataclass
@@ -32,6 +35,12 @@ class CharacterSheet:
     mov: int = 5
     movement_type: str = "foot"
     reach: Tuple[int, ...] = ()
+    # Weapon ranks, {"tome": "C"}. Empty until entered -- the forecast treats
+    # an absent rank as E and says on `unmodelled` that it did.
+    ranks: Dict[str, str] = field(default_factory=dict)
+    # Character growth rates, before class growths are added. Carried so the
+    # Avatar's Asset/Flaw shift has somewhere to land; nothing rolls them yet.
+    growths: Dict[str, int] = field(default_factory=dict)
     # Levels gained across every class. Displayed level resets on promotion;
     # EXP does not care, so the total is kept separately.
     total_levels: int = 1
@@ -45,15 +54,39 @@ class CharacterSheet:
             "mov": self.mov,
             "movement_type": self.movement_type,
             "reach": self.reach,
+            # The folded stat line, not the recruitment baseline: what walks
+            # onto the map is what this character has grown into. `hp` is left
+            # out because `hp_max` above is already carrying it.
+            "stats": {k: self.stats[k] for k in COMBAT_STATS
+                      if k in self.stats},
+            "weapon": self.equipped or "",
+            "ranks": dict(self.ranks),
+            # Pair Up keys off the RIDER's class, so it travels with every
+            # unit rather than only with whoever happens to be leading.
+            "class_name": self.class_name,
         }
 
 
 class Run:
     """One playthrough. Wraps the log; adds the character-sheet fold."""
 
-    def __init__(self, roster: Roster, log: Optional[Log] = None):
+    # The roster slot the Avatar is authored under, whatever the run calls it.
+    AVATAR_SLOT = "Avatar"
+
+    def __init__(self, roster: Roster, log: Optional[Log] = None,
+                 avatar_table=None):
         self.roster = roster
         self.log = log or Log()
+        self.avatar_table = avatar_table or load_avatar()
+
+    def avatar(self) -> Optional[AvatarConfig]:
+        """What this run created, folded. None until it has been created."""
+        for e in self._entries():
+            if e.kind == "avatar_created":
+                return AvatarConfig(name=e.actor, gender=e.payload["gender"],
+                                    asset=e.payload["asset"],
+                                    flaw=e.payload["flaw"])
+        return None
 
     # ------------------------------------------------------------ writing
     def append(self, draft, source: str = "simulated") -> Entry:
@@ -67,18 +100,35 @@ class Run:
         if draft.kind != "recruited":
             return draft
         name = draft.actor
-        if not self.roster.knows(name):
+        config = self.avatar()
+        # The Avatar is authored under a fixed slot but answers to whatever
+        # the run named it, so the lookup is redirected rather than the
+        # roster being rewritten per run.
+        key = self.AVATAR_SLOT if (config and config.name == name) else name
+        if not self.roster.knows(key):
+            if key == name and self.roster.knows(self.AVATAR_SLOT)                     and config is None:
+                raise IllegalAction(
+                    f"{name!r} is not in the roster; if this is the Avatar, "
+                    f"it has to be created first")
             raise IllegalAction(f"{name!r} is not in the roster")
-        spec = self.roster.character(name)
-        chapter, condition = self.roster.joins_at(name)
+        spec = self.roster.character(key)
+        chapter, condition = self.roster.joins_at(key)
+        stats = dict(spec["stats"])
+        growths = dict(spec.get("growths") or {})
+        if config is not None and key == self.AVATAR_SLOT:
+            stats, growths = apply_asset_flaw(
+                self.avatar_table, stats, growths,
+                asset=config.asset, flaw=config.flaw)
         return A.Draft("recruited", name, {
             **draft.payload,
             "level": spec.get("level", 1),
             "class": spec.get("class", ""),
-            "stats": dict(spec["stats"]),
+            "stats": stats,
+            "growths": growths,
             "inventory": list(spec.get("inventory") or ()),
             "equipped": spec.get("equipped"),
             "mov": spec.get("mov", 5),
+            "ranks": dict(spec.get("ranks") or {}),
             "movement_type": spec.get("movement_type", "foot"),
             "condition": condition,
             "joins_chapter": chapter,
@@ -87,6 +137,22 @@ class Run:
     def _validate_run(self, draft) -> None:
         have = self.recruited()
         name = draft.actor
+        if draft.kind == "avatar_created":
+            if self.avatar() is not None:
+                raise IllegalAction(
+                    "this run has already created its Avatar")
+            gender = draft.payload["gender"]
+            if gender not in AV_GENDERS:
+                raise IllegalAction(
+                    f"{gender!r} is not a gender; expected one of "
+                    f"{', '.join(AV_GENDERS)}")
+            try:
+                apply_asset_flaw(self.avatar_table, {}, {},
+                                 asset=draft.payload["asset"],
+                                 flaw=draft.payload["flaw"])
+            except AvatarError as exc:
+                raise IllegalAction(str(exc)) from exc
+            return
         if draft.kind == "recruited":
             if name in have:
                 raise IllegalAction(f"{name} has already been recruited")
@@ -100,6 +166,24 @@ class Run:
             return
         if name not in have:
             raise IllegalAction(f"{name} is not recruited yet")
+        if draft.kind == "support_grew":
+            partner = draft.payload["partner"]
+            if partner not in have:
+                raise IllegalAction(f"{partner} is not recruited yet")
+            if partner == name:
+                raise IllegalAction(f"{name} cannot support themselves")
+            to = draft.payload["to"]
+            current = self.support_level(name, partner)
+            order = A.SUPPORT_ORDER
+            if to not in order[1:]:
+                raise IllegalAction(
+                    f"{to!r} is not a support rank; expected one of "
+                    f"{', '.join(order[1:])}")
+            if order.index(to) != order.index(current) + 1:
+                raise IllegalAction(
+                    f"{name} and {partner} are at {current}; the next rank "
+                    f"is {order[order.index(current) + 1]}, not {to}")
+            return
         if draft.kind == "equipped":
             sheet = self.sheet(name)
             if draft.payload["item"] not in sheet.inventory:
@@ -130,6 +214,17 @@ class Run:
             out.append(e)
         return out
 
+    def support_level(self, a: str, b: str) -> str:
+        """Their support rank, folded. Symmetric, and none until it is not."""
+        level = "none"
+        for e in self._entries():
+            if e.kind != "support_grew":
+                continue
+            pair = {e.actor, e.payload["partner"]}
+            if pair == {a, b}:
+                level = e.payload["to"]
+        return level
+
     def recruited(self) -> List[str]:
         return [e.actor for e in self._entries() if e.kind == "recruited"]
 
@@ -156,6 +251,8 @@ class Run:
                     stats={k: int(p["stats"].get(k, 0)) for k in STATS},
                     inventory=list(p["inventory"]), equipped=p["equipped"],
                     mov=p["mov"], movement_type=p["movement_type"],
+                    ranks=dict(p.get("ranks") or {}),
+                    growths=dict(p.get("growths") or {}),
                     total_levels=p["level"])
                 sheet.reach = self.roster.reach_of(sheet.equipped)
             elif sheet is None:
@@ -214,5 +311,12 @@ class Run:
             spec = self.sheet(name).deploy_spec()
             spec["side"] = "player"
             spec["tile"] = tiles[i]
+            # Only the levels between units actually on this map. A support
+            # with someone left at home cannot affect this battle, and
+            # carrying it would make the entry a copy of the whole run.
+            spec["supports"] = {
+                other: self.support_level(name, other)
+                for other in names
+                if other != name and self.support_level(name, other) != "none"}
             specs.append(spec)
         return specs + chapter.enemy_specs()

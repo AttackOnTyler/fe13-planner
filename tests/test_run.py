@@ -30,7 +30,7 @@ from fe2.roster import RosterError, load_roster  # noqa: E402
 from fe2.run import Run  # noqa: E402
 
 ROSTER = {
-    "schema": 1,
+    "schema": 2,
     "characters": {
         "Chrom": {
             "joins": {"chapter": "P", "condition": "start"},
@@ -185,6 +185,75 @@ def test_who_you_have_is_a_fold_not_a_list():
     assert sorted(run.recruited()) == ["Chrom", "Robin"]
     run.append(A.recruited("Frederick", chapter="1"))
     assert sorted(run.recruited()) == ["Chrom", "Frederick", "Robin"]
+
+
+def test_a_character_deploys_with_the_stats_it_has_grown_into():
+    """The whole reason the run is a fold over the same log.
+
+    Chrom joins with 7 Speed and gains one. What walks onto the map has 8 --
+    not because anything wrote an 8 down, but because the deploy spec is
+    taken from the sheet, and the sheet is the fold.
+    """
+    run = started(("Chrom",))
+    run.append(A.level_up("Chrom", gains={"spd": 1}), source="observed")
+    spec = run.sheet("Chrom").deploy_spec()
+    assert spec["stats"]["spd"] == 8
+    assert spec["stats"]["str"] == 7          # ungrown, still the baseline
+    assert "hp" not in spec["stats"]          # hp_max is the one home for it
+    assert spec["hp_max"] == 20
+
+
+# ----------------------------------------------------------------- supports
+def test_a_support_grows_through_the_ranks_and_folds_symmetrically():
+    """Supports are a run fact, not a battle one: they grow between chapters.
+
+    Symmetric because the relationship is -- there is no world where Chrom
+    has a C with Robin and Robin does not have one with Chrom.
+    """
+    run = started()
+    assert run.support_level("Chrom", "Robin") == "none"
+    run.append(A.support_grew("Chrom", partner="Robin", to="C"),
+               source="observed")
+    assert run.support_level("Chrom", "Robin") == "C"
+    assert run.support_level("Robin", "Chrom") == "C"
+    run.append(A.support_grew("Robin", partner="Chrom", to="B"),
+               source="observed")
+    assert run.support_level("Chrom", "Robin") == "B"
+
+
+def test_a_support_cannot_skip_a_rank_or_go_backwards():
+    run = started()
+    with pytest.raises(IllegalAction, match="C|rank|next"):
+        run.append(A.support_grew("Chrom", partner="Robin", to="A"))
+    run.append(A.support_grew("Chrom", partner="Robin", to="C"))
+    with pytest.raises(IllegalAction, match="C|rank|next"):
+        run.append(A.support_grew("Chrom", partner="Robin", to="C"))
+
+
+def test_supporting_someone_not_recruited_is_refused():
+    run = started(("Chrom",))
+    with pytest.raises(IllegalAction, match="Robin"):
+        run.append(A.support_grew("Chrom", partner="Robin", to="C"))
+
+
+def test_preparation_stamps_the_class_and_the_support_levels():
+    """Pair Up keys off the rider's CLASS, so it has to reach the board.
+
+    The levels are stamped rather than referenced for the same reason the
+    stats are: a battle that needs the run log to interpret it is not a
+    self-contained replay.
+    """
+    run = started()
+    run.append(A.support_grew("Chrom", partner="Robin", to="C"))
+    specs = run.prepare(from_dict(CHAPTER), ["Chrom", "Robin"])
+    chrom = next(s for s in specs if s["unit"] == "Chrom")
+    robin = next(s for s in specs if s["unit"] == "Robin")
+    assert chrom["class_name"] == "Lord"
+    assert robin["class_name"] == "Tactician"
+    assert chrom["supports"] == {"Robin": "C"}
+    assert robin["supports"] == {"Chrom": "C"}
+    # Nobody who was not deployed leaks into the payload.
+    assert "Frederick" not in chrom["supports"]
 
 
 # ---------------------------------------------------------------- level ups

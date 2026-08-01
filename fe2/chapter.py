@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .rules import IMPASSABLE, Grid, Terrain
+from .state import COMBAT_STATS
 
 SCHEMA = 1
 Tile = Tuple[int, int]
@@ -114,9 +115,17 @@ class Chapter:
 def _unit_spec(raw: Dict[str, Any], side: str) -> Dict[str, Any]:
     spec = {"unit": raw["id"], "side": side, "tile": tuple(raw["tile"]),
             "hp": raw.get("hp", 0)}
-    for key in ("mov", "movement_type", "reach", "skills", "hp_max"):
+    for key in ("mov", "movement_type", "reach", "skills", "hp_max",
+                "weapon", "ranks", "tags"):
         if key in raw:
             spec[key] = raw[key]
+    # An enemy's stat line is authored map data -- it does not level up
+    # between attempts -- so it travels with the enemy into the log. Written
+    # flat in the file, because that is how a stat block reads on the screen
+    # you are copying it from.
+    stats = {k: int(raw[k]) for k in COMBAT_STATS if k in raw}
+    if stats:
+        spec["stats"] = stats
     return spec
 
 

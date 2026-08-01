@@ -1,0 +1,511 @@
+{
+  "schema": 1,
+  "source": "Serenes Forest > Fire Emblem: Awakening > Classes > Growth Rates, transcribed 2026-08-01. Added to a character's own growths to obtain their full growth rates.",
+  "unmodelled": [
+    "The source table has NO Luck column: classes grant no Luck growth, so every entry carries lck 0 explicitly rather than omitting it.",
+    "Taguel is split by gender here (Taguel (M) / Taguel (F)) but fe2.pairup.CLASS_PAIRUP_BONUS has a single Taguel key. The two tables disagree on that name and nothing reconciles them yet.",
+    "Rows covering two classes are expanded, so Lord and Great Lord are separate keys currently holding identical numbers."
+  ],
+  "classes": {
+    "Lord": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Great Lord": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Tactician": {
+      "hp": 40,
+      "str": 15,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Grandmaster": {
+      "hp": 40,
+      "str": 15,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Cavalier": {
+      "hp": 45,
+      "str": 20,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Paladin": {
+      "hp": 45,
+      "str": 20,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Great Knight": {
+      "hp": 50,
+      "str": 25,
+      "mag": 0,
+      "skl": 15,
+      "spd": 15,
+      "def": 15,
+      "res": 5,
+      "lck": 0
+    },
+    "Knight": {
+      "hp": 50,
+      "str": 25,
+      "mag": 0,
+      "skl": 15,
+      "spd": 10,
+      "def": 15,
+      "res": 5,
+      "lck": 0
+    },
+    "General": {
+      "hp": 50,
+      "str": 25,
+      "mag": 0,
+      "skl": 15,
+      "spd": 10,
+      "def": 15,
+      "res": 10,
+      "lck": 0
+    },
+    "Myrmidon": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Swordmaster": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Mercenary": {
+      "hp": 45,
+      "str": 20,
+      "mag": 0,
+      "skl": 25,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Hero": {
+      "hp": 45,
+      "str": 20,
+      "mag": 0,
+      "skl": 25,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Fighter": {
+      "hp": 45,
+      "str": 25,
+      "mag": 0,
+      "skl": 20,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Warrior": {
+      "hp": 45,
+      "str": 25,
+      "mag": 0,
+      "skl": 20,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Barbarian": {
+      "hp": 50,
+      "str": 25,
+      "mag": 0,
+      "skl": 15,
+      "spd": 20,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Berserker": {
+      "hp": 50,
+      "str": 25,
+      "mag": 0,
+      "skl": 15,
+      "spd": 20,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Archer": {
+      "hp": 45,
+      "str": 15,
+      "mag": 0,
+      "skl": 30,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Sniper": {
+      "hp": 45,
+      "str": 15,
+      "mag": 0,
+      "skl": 30,
+      "spd": 15,
+      "def": 15,
+      "res": 5,
+      "lck": 0
+    },
+    "Bow Knight": {
+      "hp": 50,
+      "str": 20,
+      "mag": 0,
+      "skl": 25,
+      "spd": 20,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Thief": {
+      "hp": 35,
+      "str": 15,
+      "mag": 5,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Assassin": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 30,
+      "spd": 25,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Trickster": {
+      "hp": 35,
+      "str": 10,
+      "mag": 15,
+      "skl": 25,
+      "spd": 20,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Pegasus Knight": {
+      "hp": 40,
+      "str": 15,
+      "mag": 5,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Falcon Knight": {
+      "hp": 40,
+      "str": 15,
+      "mag": 10,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Dark Flier": {
+      "hp": 40,
+      "str": 10,
+      "mag": 15,
+      "skl": 20,
+      "spd": 20,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Wyvern Rider": {
+      "hp": 45,
+      "str": 30,
+      "mag": 0,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Wyvern Lord": {
+      "hp": 45,
+      "str": 30,
+      "mag": 0,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Griffon Rider": {
+      "hp": 45,
+      "str": 25,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Mage": {
+      "hp": 35,
+      "str": 0,
+      "mag": 20,
+      "skl": 20,
+      "spd": 20,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Sage": {
+      "hp": 35,
+      "str": 0,
+      "mag": 20,
+      "skl": 20,
+      "spd": 20,
+      "def": 5,
+      "res": 10,
+      "lck": 0
+    },
+    "Dark Mage": {
+      "hp": 50,
+      "str": 5,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Sorcerer": {
+      "hp": 45,
+      "str": 0,
+      "mag": 20,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Dark Knight": {
+      "hp": 50,
+      "str": 15,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Priest": {
+      "hp": 35,
+      "str": 5,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 5,
+      "res": 15,
+      "lck": 0
+    },
+    "Cleric": {
+      "hp": 35,
+      "str": 5,
+      "mag": 15,
+      "skl": 15,
+      "spd": 15,
+      "def": 5,
+      "res": 15,
+      "lck": 0
+    },
+    "War Monk": {
+      "hp": 45,
+      "str": 15,
+      "mag": 15,
+      "skl": 10,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "War Cleric": {
+      "hp": 45,
+      "str": 15,
+      "mag": 15,
+      "skl": 10,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Troubadour": {
+      "hp": 35,
+      "str": 0,
+      "mag": 20,
+      "skl": 10,
+      "spd": 20,
+      "def": 5,
+      "res": 15,
+      "lck": 0
+    },
+    "Valkyrie": {
+      "hp": 35,
+      "str": 0,
+      "mag": 20,
+      "skl": 10,
+      "spd": 20,
+      "def": 5,
+      "res": 15,
+      "lck": 0
+    },
+    "Villager": {
+      "hp": 35,
+      "str": 10,
+      "mag": 0,
+      "skl": 5,
+      "spd": 5,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Dancer": {
+      "hp": 35,
+      "str": 5,
+      "mag": 0,
+      "skl": 25,
+      "spd": 25,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    },
+    "Taguel (M)": {
+      "hp": 45,
+      "str": 20,
+      "mag": 0,
+      "skl": 15,
+      "spd": 15,
+      "def": 15,
+      "res": 5,
+      "lck": 0
+    },
+    "Taguel (F)": {
+      "hp": 40,
+      "str": 15,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Manakete": {
+      "hp": 50,
+      "str": 20,
+      "mag": 5,
+      "skl": 20,
+      "spd": 20,
+      "def": 15,
+      "res": 15,
+      "lck": 0
+    },
+    "Lodestar": {
+      "hp": 40,
+      "str": 20,
+      "mag": 0,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 5,
+      "lck": 0
+    },
+    "Conqueror": {
+      "hp": 50,
+      "str": 20,
+      "mag": 5,
+      "skl": 15,
+      "spd": 15,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Dread Fighter": {
+      "hp": 40,
+      "str": 20,
+      "mag": 10,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Bride": {
+      "hp": 40,
+      "str": 20,
+      "mag": 10,
+      "skl": 20,
+      "spd": 20,
+      "def": 10,
+      "res": 10,
+      "lck": 0
+    },
+    "Soldier": {
+      "hp": 40,
+      "str": 10,
+      "mag": 0,
+      "skl": 10,
+      "spd": 10,
+      "def": 5,
+      "res": 5,
+      "lck": 0
+    }
+  }
+}

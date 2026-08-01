@@ -12,6 +12,13 @@ from typing import Dict, List, Optional, Tuple
 
 Tile = Tuple[int, int]
 
+# The stats an engagement reads. `hp` is deliberately absent: maximum HP lives
+# on `hp_max` and current HP is folded from strikes, so a stat line carrying
+# `hp` too would be a third copy of a number that must agree with two others.
+# `roster.STATS` is this plus `hp`, because a roster entry is where a
+# character's starting HP is authored.
+COMBAT_STATS = ("str", "mag", "skl", "spd", "lck", "def", "res")
+
 
 @dataclass
 class UnitState:
@@ -30,6 +37,24 @@ class UnitState:
     movement_type: str = "foot"
     reach: Tuple[int, ...] = (1,)       # ranges the equipped weapon strikes at
     skills: Tuple[str, ...] = ()
+    # The seven combat stats, stamped in by `deployed` for the same reason
+    # `mov` is. Empty when nobody supplied them -- movement does not need
+    # them, and the forecast refuses loudly rather than assuming a zero.
+    stats: Dict[str, int] = field(default_factory=dict)
+    # The equipped weapon's NAME. Its numbers are looked up in the armoury
+    # rather than stamped in: a weapon's published line is authored constant
+    # data, so a correction to it should fix every replay rather than leaving
+    # old ones asserting a number the game never printed.
+    weapon: str = ""
+    ranks: Dict[str, str] = field(default_factory=dict)   # {"tome": "C"}
+    # The class row Pair Up keys off -- it is the *rider's* class that grants
+    # the bonus, so this has to travel with every unit, not just the lead.
+    class_name: str = ""
+    # Support level with each other unit, {"Chrom": "C"}. Absent means none,
+    # which is a real state rather than missing data.
+    supports: Dict[str, str] = field(default_factory=dict)
+    # armour / dragon / beast / flying -- what effective weapons key off.
+    tags: Tuple[str, ...] = ()
 
     @property
     def alive(self) -> bool:

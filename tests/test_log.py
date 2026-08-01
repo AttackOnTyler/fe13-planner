@@ -280,6 +280,55 @@ def test_the_log_survives_a_json_round_trip():
     assert again.state().unit("Chrom").riding_with == "Robin"
 
 
+# ---------------------------------------------------------------- stat line
+def test_a_deployed_unit_arrives_with_its_stat_line():
+    """Combat needs the seven stats, so the fold has to carry them.
+
+    They are stamped into `deployed` rather than looked up, for the same
+    reason `mov` is: a replay that needs an external roster file to interpret
+    it is not self-contained.
+    """
+    log = Log()
+    log.append(A.battle_started(chapter="P", seed=1), source="authored")
+    log.append(A.deployed([
+        {"unit": "Validar", "side": "enemy", "tile": (12, 4), "hp": 39,
+         "stats": {"str": 5, "mag": 21, "skl": 15, "spd": 13,
+                   "lck": 12, "def": 15, "res": 12}},
+    ]), source="authored")
+    validar = log.state().unit("Validar")
+    assert validar.stats["mag"] == 21
+    assert validar.stats["spd"] == 13
+    assert validar.stats["def"] == 15
+
+
+def test_max_hp_lives_in_one_place_not_two():
+    """`hp_max` is the only home for maximum HP.
+
+    Prototype 1 kept `cur_hp` as a column *and* as something computable, and
+    they drifted. A stat line that also carried `hp` would be the same wound:
+    two numbers that must agree, so eventually two numbers that disagree.
+    """
+    log = Log()
+    log.append(A.battle_started(chapter="P", seed=1), source="authored")
+    log.append(A.deployed([
+        {"unit": "Robin", "side": "player", "tile": (2, 3), "hp": 38,
+         "stats": {"hp": 999, "spd": 6}},
+    ]), source="authored")
+    robin = log.state().unit("Robin")
+    assert "hp" not in robin.stats
+    assert robin.hp_max == 38
+
+
+def test_a_unit_with_no_stat_line_still_deploys():
+    """Movement does not need stats, so their absence is not an error here.
+
+    The forecast is what refuses loudly when it cannot answer -- that is where
+    a missing Speed actually bites, and where the message can say so.
+    """
+    log = opening()
+    assert log.state().unit("Chrom").stats == {}
+
+
 def test_replaying_the_same_log_gives_the_same_state():
     log = opening()
     log.append(A.unit_acted("Chrom", path=[(1, 4), (2, 4)], action=A.wait()))

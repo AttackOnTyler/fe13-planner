@@ -258,6 +258,51 @@ def deploy(ch, roster):
     return specs + ch.enemy_specs()
 
 
+REAL_CHAPTER = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "chapters", "p-premonition--invisible-ties.json")
+
+
+def test_the_chapter_records_the_weapon_validar_actually_carries():
+    """Corrected against the game's own forecast screen, 2026-08-01.
+
+    The imported file said Nosferatu. The screen says Grima's Truth -- a
+    different tome, 5 more Might, and crucially no life steal. Every
+    conclusion drawn about that fight from the old value was wrong.
+    """
+    ch = load(REAL_CHAPTER)
+    validar = next(e for e in ch.enemies if e["id"] == "Validar")
+    assert validar["weapon"] == "Grima's Truth"
+    assert validar["ranks"] == {"tome": "A"}
+
+
+def test_the_chapter_places_the_pair_where_the_game_puts_them():
+    """Premonition has no preparation screen; both positions are fixed."""
+    ch = load(REAL_CHAPTER)
+    assert ch.captain_spawn == (2, 5)                  # Chrom
+    assert ch.spawn_tiles() == [(2, 5), (3, 4)]        # Chrom, then Robin
+
+
+def test_an_enemys_stat_line_reaches_the_board():
+    """Against the real Premonition file, not a fixture.
+
+    Validar's stats have been sitting in that file since the import and were
+    dropped on the floor between the chapter and the log. An enemy is map
+    data -- it does not level up between attempts -- so its stat line is
+    authored, and it has to survive to the fold or combat has nothing to
+    resolve against.
+    """
+    ch = load(REAL_CHAPTER)
+    spec = next(s for s in ch.enemy_specs() if s["unit"] == "Validar")
+    assert spec["stats"]["mag"] == 21
+    assert spec["stats"]["def"] == 15
+
+    log = Log(rules=Rules(ch.grid()))
+    log.append(A.battle_started(chapter=ch.number, seed=1), source="authored")
+    log.append(A.deployed([spec]), source="authored")
+    assert log.state().unit("Validar").stats["spd"] == 13
+
+
 def test_the_run_supplies_units_and_the_chapter_supplies_tiles():
     ch = load(written())
     specs = deploy(ch, ROSTER)

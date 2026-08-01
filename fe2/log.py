@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .actions import ACTING, SOURCES, Draft
-from .state import State, Tile, UnitState
+from .state import COMBAT_STATS, State, Tile, UnitState
 
 
 class IllegalAction(Exception):
@@ -97,7 +97,16 @@ def _place(st: State, spec: Dict[str, Any]) -> None:
         mov=int(spec.get("mov", 5)),
         movement_type=spec.get("movement_type", "foot"),
         reach=tuple(spec.get("reach", (1,))),
-        skills=tuple(spec.get("skills", ())))
+        skills=tuple(spec.get("skills", ())),
+        # Filtered rather than copied, so `hp` cannot sneak in as a second
+        # maximum alongside `hp_max`.
+        stats={k: int(v) for k, v in (spec.get("stats") or {}).items()
+               if k in COMBAT_STATS},
+        weapon=spec.get("weapon", "") or "",
+        ranks=dict(spec.get("ranks") or {}),
+        class_name=spec.get("class_name", "") or "",
+        supports=dict(spec.get("supports") or {}),
+        tags=tuple(spec.get("tags", ())))
 
 
 def _apply(st: State, e: Entry) -> None:
@@ -155,6 +164,14 @@ def _apply_strike(st: State, actor: str, target: str,
     unit = st.units.get(victim)
     if unit is not None:
         unit.hp = max(0, unit.hp - int(strike.get("damage", 0)))
+    # A strike can also restore HP to whoever swung it -- Sol and Aether do,
+    # and Nosferatu's drain will. Recorded on the strike rather than derived,
+    # because how much was healed depends on a proc that was rolled.
+    healed = int(strike.get("heal", 0))
+    if healed:
+        striker = st.units.get(by)
+        if striker is not None:
+            striker.hp = min(striker.hp_max, striker.hp + healed)
 
 
 # ---------------------------------------------------------------------- log

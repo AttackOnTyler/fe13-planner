@@ -137,8 +137,27 @@ def interact(obj: str) -> Dict[str, Any]:
 # run is one timeline: Frederick joins, gains four levels, promotes, and
 # deploys, and asking "what was he in chapter 6" should be one fold, not a
 # join across two stores.
-RUN_KINDS = ("recruited", "level_up", "class_changed", "item_gained",
-             "item_lost", "equipped", "corrected")
+RUN_KINDS = ("avatar_created", "recruited", "level_up", "class_changed",
+             "item_gained", "item_lost", "equipped", "support_grew",
+             "corrected")
+
+# Supports climb one rank at a time and never fall.
+SUPPORT_ORDER = ("none", "C", "B", "A", "S")
+
+
+def avatar_created(name: str, *, gender: str, asset: str,
+                   flaw: str) -> Draft:
+    """The one character the run creates rather than receives.
+
+    Recorded, not looked up, because the Asset and Flaw are a decision and
+    every other run makes a different one. It sits at the head of the log:
+    the choice is made before the first chapter and never changes.
+
+    `name` is the key every later entry uses, so a custom name has to travel
+    with the choice rather than being assumed to be "Robin".
+    """
+    return Draft("avatar_created", name, {
+        "gender": gender, "asset": asset, "flaw": flaw})
 
 
 def recruited(name: str, *, chapter: str) -> Draft:
@@ -179,6 +198,17 @@ def item_lost(name: str, item: str) -> Draft:
 
 def equipped(name: str, item: str) -> Draft:
     return Draft("equipped", name, {"item": item})
+
+
+def support_grew(name: str, *, partner: str, to: str) -> Draft:
+    """A support conversation landed, between battles.
+
+    Recorded rather than derived: whether two units built a support depends
+    on who you deployed together and who you had talk, which is a decision,
+    not arithmetic. The relationship is symmetric, so the fold reads it in
+    both directions and only one entry is needed.
+    """
+    return Draft("support_grew", name, {"partner": partner, "to": to})
 
 
 def corrected(seq: int, **payload: Any) -> Draft:
