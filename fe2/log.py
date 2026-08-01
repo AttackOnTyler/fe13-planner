@@ -73,8 +73,24 @@ def replay(entries: Sequence[Entry]) -> State:
     return st
 
 
+def _check_spec(spec: Dict[str, Any]) -> None:
+    """A unit arriving on the board needs enough to exist.
+
+    Silently arriving dead is the kind of bug that surfaces three layers away
+    as "movement is broken" -- a unit with no reachable tiles and no
+    explanation. Refuse it where the mistake actually is.
+    """
+    if "unit" not in spec or "tile" not in spec:
+        raise ValueError(f"a deployed unit needs a name and a tile: {spec!r}")
+    if int(spec.get("hp", 0)) <= 0:
+        raise ValueError(
+            f"{spec.get('unit')!r} deployed with hp={spec.get('hp', 0)}; a "
+            f"deployed unit needs its HP, which the chapter does not know")
+
+
 def _place(st: State, spec: Dict[str, Any]) -> None:
-    hp = int(spec.get("hp", 0))
+    _check_spec(spec)
+    hp = int(spec["hp"])
     st.units[spec["unit"]] = UnitState(
         name=spec["unit"], side=spec.get("side", "player"),
         pos=tuple(spec["tile"]), hp=hp, hp_max=int(spec.get("hp_max", hp)),
@@ -185,6 +201,14 @@ class Log:
         return entry
 
     def _validate(self, st: State, draft: Draft) -> None:
+        if draft.kind in ("deployed", "reinforcements_arrived"):
+            # Checked here rather than only in the fold: append computes state
+            # from the entries *before* this one, so a bad payload would
+            # otherwise pass silently and blow up at whatever unrelated read
+            # happened to fold it next.
+            for spec in draft.payload.get("units", ()):
+                _check_spec(spec)
+            return
         if draft.kind not in ACTING:
             return
         actor = st.units.get(draft.actor)

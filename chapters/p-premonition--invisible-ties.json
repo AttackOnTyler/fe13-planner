@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "number": "P",
+  "name": "Premonition: Invisible Ties",
+  "kind": "main",
+  "objective": "Rout the enemy",
+  "deploy_slots": 2,
+  "size": [
+    25,
+    25
+  ],
+  "legend": {
+    "a": {
+      "name": "alter",
+      "costs": {
+        "foot": 99,
+        "mounted": 99,
+        "armored": 99
+      }
+    },
+    "b": {
+      "name": "barrier",
+      "costs": {
+        "foot": 99,
+        "mounted": 99,
+        "armored": 99
+      }
+    },
+    "_": {
+      "name": "floor",
+      "costs": {
+        "foot": 1,
+        "mounted": 1,
+        "armored": 1
+      }
+    },
+    "|": {
+      "name": "pillar",
+      "costs": {
+        "foot": 1,
+        "mounted": 1,
+        "armored": 1
+      },
+      "def_bonus": 1,
+      "avo_bonus": 20
+    },
+    ".": {
+      "name": "plain",
+      "costs": {
+        "foot": 1,
+        "mounted": 1,
+        "armored": 1
+      }
+    },
+    "s": {
+      "name": "stairs",
+      "costs": {
+        "foot": 1,
+        "mounted": 1,
+        "armored": 1
+      },
+      "avo_bonus": 10
+    },
+    "#": {
+      "name": "wall",
+      "costs": {
+        "foot": 99,
+        "mounted": 99,
+        "armored": 99
+      }
+    }
+  },
+  "rows": [
+    "________#########________",
+    "___________aaa___________",
+    "________|__aaa__|________",
+    "___________aaa___________",
+    "_________________________",
+    "bb______|_______|______bb",
+    "bbbbb_______________bbbbb",
+    "bbbbbbbb_________bbbbbbbb",
+    "__bbbbbbbbb___bbbbbbbbb__",
+    "_____bbbbbbbbbbbbbbb_____",
+    "________bbbbbbbbb________",
+    "___________bbb___________",
+    "__|__|_____________|__|__",
+    "_________________________",
+    "________|_______|________",
+    "_________________________",
+    "__s___s___________s___s__",
+    "________|_______|________",
+    "_________________________",
+    "_________________________",
+    "________|_______|________",
+    "_________________________",
+    "______s___________s______",
+    "________|_______|________",
+    "_________________________"
+  ],
+  "starts": [
+    [
+      2,
+      3
+    ],
+    [
+      1,
+      4
+    ]
+  ],
+  "objects": [],
+  "enemies": [
+    {
+      "id": "Validar",
+      "tile": [
+        12,
+        4
+      ],
+      "class": "",
+      "level": 5,
+      "hp": 39,
+      "str": 5,
+      "mag": 21,
+      "skl": 15,
+      "spd": 13,
+      "lck": 12,
+      "def": 15,
+      "res": 12,
+      "weapon": "Nosferatu",
+      "reach": [
+        1,
+        2
+      ],
+      "mov": 0,
+      "movement_type": "foot",
+      "ai": "stationary",
+      "skills": []
+    }
+  ],
+  "reinforcements": []
+}
