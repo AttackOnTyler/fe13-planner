@@ -77,7 +77,11 @@ def _place(st: State, spec: Dict[str, Any]) -> None:
     hp = int(spec.get("hp", 0))
     st.units[spec["unit"]] = UnitState(
         name=spec["unit"], side=spec.get("side", "player"),
-        pos=tuple(spec["tile"]), hp=hp, hp_max=int(spec.get("hp_max", hp)))
+        pos=tuple(spec["tile"]), hp=hp, hp_max=int(spec.get("hp_max", hp)),
+        mov=int(spec.get("mov", 5)),
+        movement_type=spec.get("movement_type", "foot"),
+        reach=tuple(spec.get("reach", (1,))),
+        skills=tuple(spec.get("skills", ())))
 
 
 def _apply(st: State, e: Entry) -> None:
@@ -141,8 +145,16 @@ def _apply_strike(st: State, actor: str, target: str,
 class Log:
     """Append-only. The only way state changes is by adding an entry."""
 
-    def __init__(self, entries: Optional[Iterable[Entry]] = None):
+    def __init__(self, entries: Optional[Iterable[Entry]] = None,
+                 rules: Any = None):
+        """`rules` is optional on purpose.
+
+        A log with no map still folds and still enforces the action economy,
+        which keeps the spine testable without geometry. Hand it a `Rules` and
+        movement legality is enforced on top, in the same single gate.
+        """
         self.entries: List[Entry] = list(entries or ())
+        self.rules = rules
 
     # -- reading -----------------------------------------------------------
     def state(self) -> State:
@@ -199,6 +211,11 @@ class Log:
                 raise IllegalAction(f"{other.name} is already paired")
         if action.get("kind") == "separate" and not actor.carrying:
             raise IllegalAction(f"{actor.name} is not carrying anyone")
+
+        # Geometry last, and only if this log has a map. Economy first so the
+        # errors read in the order a player would think of them.
+        if self.rules is not None:
+            self.rules.validate(st, draft)
 
     # -- persistence -------------------------------------------------------
     def to_json(self) -> str:

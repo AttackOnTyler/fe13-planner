@@ -23,6 +23,13 @@ class UnitState:
     acted_turn: Optional[int] = None    # the turn it last spent its action
     riding_with: Optional[str] = None   # inside this unit, off the board
     carrying: Optional[str] = None      # this unit holds a passenger
+    # Movement profile, folded from `deployed`. It lives in the log rather
+    # than in a chapter file so a battle replays from its own entries -- a
+    # replay that needs an external file to interpret it is not self-contained.
+    mov: int = 5
+    movement_type: str = "foot"
+    reach: Tuple[int, ...] = (1,)       # ranges the equipped weapon strikes at
+    skills: Tuple[str, ...] = ()
 
     @property
     def alive(self) -> bool:
