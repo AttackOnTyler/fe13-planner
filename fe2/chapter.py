@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .rules import IMPASSABLE, Grid, Terrain
 
@@ -43,12 +43,36 @@ class Chapter:
     legend: Dict[str, Terrain]
     rows: List[str]
     objective: str = "rout"
-    deploy_slots: int = 12
     kind: str = "main"
-    starts: List[Tile] = field(default_factory=list)
+    # Spawn POINTS, not units. A chapter knows where your side may stand and
+    # nothing whatsoever about who stands there -- levels, stats, inventory
+    # and class are the run's, and the same map is played by different
+    # rosters. One spawn is the captain's, which is Chrom's fixed position in
+    # the preparation screen.
+    spawns: List[Dict[str, Any]] = field(default_factory=list)
     objects: List[Dict[str, Any]] = field(default_factory=list)
     enemies: List[Dict[str, Any]] = field(default_factory=list)
     reinforcements: List[Dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def deploy_slots(self) -> int:
+        """Derived from the spawn points, never stored alongside them.
+
+        Two numbers that must agree are two numbers that will eventually
+        disagree -- the same reason turn and phase are folded rather than kept.
+        """
+        return len(self.spawns)
+
+    @property
+    def captain_spawn(self) -> Optional[Tile]:
+        return next((s["tile"] for s in self.spawns
+                     if s.get("role") == "captain"), None)
+
+    def spawn_tiles(self) -> List[Tile]:
+        """Captain first, then the rest in file order."""
+        captain = [s for s in self.spawns if s.get("role") == "captain"]
+        others = [s for s in self.spawns if s.get("role") != "captain"]
+        return [s["tile"] for s in captain + others]
 
     # ------------------------------------------------------------- the map
     def grid(self) -> Grid:
@@ -77,29 +101,14 @@ class Chapter:
         """Reinforcements as `deployed`-shaped specs, ready for the log."""
         return [_unit_spec(u, "enemy") for u in self.reinforcements_for(turn)]
 
-    # ---------------------------------------------------------- deployment
-    def deployment(self, units: Sequence[Dict[str, Any]]
-                   ) -> List[Dict[str, Any]]:
-        """Player units on the start tiles, plus the chapter's own enemies.
+    # ------------------------------------------------------- what it offers
+    def enemy_specs(self) -> List[Dict[str, Any]]:
+        """The chapter's own enemies, `deployed`-shaped.
 
-        Each entry is a profile -- `{"unit": name, "hp": .., "mov": ..}` --
-        and the chapter supplies only the tile. Whose stats those are is the
-        run's business, not the map's: the same chapter is played by different
-        rosters at different levels, and a map that knew Chrom's HP would be
-        wrong the moment he levelled.
+        Enemies are the only units a map defines, because they *are* map data
+        -- they do not level up between attempts and they belong to no run.
         """
-        if len(units) > len(self.starts):
-            raise ChapterError(
-                f"{self.number} has {len(self.starts)} start tiles "
-                f"({self.deploy_slots} slots), asked to place {len(units)}")
-        specs = []
-        for i, profile in enumerate(units):
-            spec = dict(profile)
-            spec["side"] = "player"
-            spec["tile"] = self.starts[i]
-            specs.append(spec)
-        specs += [_unit_spec(e, "enemy") for e in self.enemies]
-        return specs
+        return [_unit_spec(e, "enemy") for e in self.enemies]
 
 
 def _unit_spec(raw: Dict[str, Any], side: str) -> Dict[str, Any]:
@@ -143,9 +152,9 @@ def from_dict(data: Dict[str, Any], source: str = "<dict>") -> Chapter:
         legend=legend,
         rows=rows,
         objective=str(data.get("objective", "rout")),
-        deploy_slots=int(data.get("deploy_slots", 12)),
         kind=str(data.get("kind", "main")),
-        starts=[tuple(t) for t in data.get("starts", ())],
+        spawns=[{**s, "tile": tuple(s["tile"])}
+                for s in data.get("spawns", ())],
         objects=[{**o, "tile": tuple(o["tile"])}
                  for o in data.get("objects", ())],
         enemies=[{**e, "tile": tuple(e["tile"])}
@@ -193,13 +202,29 @@ def _check_placement(ch: Chapter, source: str) -> None:
     def on_map(t: Tile) -> bool:
         return 0 <= t[0] < w and 0 <= t[1] < h
 
-    for i, tile in enumerate(ch.starts):
+    seen_tiles = set()
+    for i, spawn in enumerate(ch.spawns):
+        tile = spawn["tile"]
         if not on_map(tile):
-            raise ChapterError(f"{source}: start {i} at {tile} is off the map")
+            raise ChapterError(f"{source}: spawn {i} at {tile} is off the map")
         if ch.terrain_at(tile).cost_for("foot") >= IMPASSABLE:
             raise ChapterError(
-                f"{source}: start {i} at {tile} is impassable "
+                f"{source}: spawn {i} at {tile} is impassable "
                 f"({ch.terrain_at(tile).name})")
+        if tile in seen_tiles:
+            raise ChapterError(
+                f"{source}: two spawn points share the tile {tile}")
+        seen_tiles.add(tile)
+        role = spawn.get("role", "any")
+        if role not in ("captain", "any"):
+            raise ChapterError(
+                f"{source}: spawn {i} has role {role!r}; expected captain/any")
+
+    captains = [s for s in ch.spawns if s.get("role") == "captain"]
+    if ch.spawns and len(captains) != 1:
+        raise ChapterError(
+            f"{source}: {len(captains)} captain spawns; a chapter with "
+            f"deployment needs exactly one, which is where Chrom stands")
 
     for obj in ch.objects:
         if not on_map(obj["tile"]):
@@ -228,11 +253,10 @@ def save(chapter: Chapter, path: str) -> None:
         "name": chapter.name,
         "kind": chapter.kind,
         "objective": chapter.objective,
-        "deploy_slots": chapter.deploy_slots,
         "size": list(chapter.size),
         "legend": {ch: _terrain_dict(t) for ch, t in chapter.legend.items()},
         "rows": list(chapter.rows),
-        "starts": [list(t) for t in chapter.starts],
+        "spawns": [{**s, "tile": list(s["tile"])} for s in chapter.spawns],
         "objects": [{**o, "tile": list(o["tile"])} for o in chapter.objects],
         "enemies": [{**e, "tile": list(e["tile"])} for e in chapter.enemies],
         "reinforcements": [

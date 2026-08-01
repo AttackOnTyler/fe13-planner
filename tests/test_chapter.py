@@ -29,7 +29,6 @@ TINY = {
     "number": "T1",
     "name": "Test Field",
     "objective": "rout",
-    "deploy_slots": 2,
     "size": [6, 4],
     "legend": {
         ".": {"name": "plain", "costs": {"foot": 1, "mounted": 1, "armored": 1}},
@@ -44,7 +43,8 @@ TINY = {
         "......",
         "...#..",
     ],
-    "starts": [[0, 0], [0, 1]],
+    "spawns": [{"tile": [0, 0], "role": "captain"},
+               {"tile": [0, 1], "role": "any"}],
     "objects": [{"kind": "seize", "tile": [5, 3]}],
     "enemies": [
         {"id": "Barb", "tile": [4, 0], "hp": 25, "mov": 4, "reach": [1],
@@ -77,7 +77,8 @@ def tweak(**changes):
 def test_a_chapter_loads_its_identity():
     ch = load(written())
     assert ch.number == "T1" and ch.name == "Test Field"
-    assert ch.objective == "rout" and ch.deploy_slots == 2
+    assert ch.objective == "rout"
+    assert ch.deploy_slots == 2          # derived from the spawn points
     assert ch.size == (6, 4)
 
 
@@ -107,9 +108,9 @@ def test_rows_are_read_top_down_so_the_file_looks_like_the_map():
     assert ch.grid().terrain((4, 1)).name == "wall"
 
 
-def test_starts_objects_and_enemies_load():
+def test_spawn_points_objects_and_enemies_load():
     ch = load(written())
-    assert ch.starts == [(0, 0), (0, 1)]
+    assert [s["tile"] for s in ch.spawns] == [(0, 0), (0, 1)]
     assert ch.objects[0]["kind"] == "seize" and ch.objects[0]["tile"] == (5, 3)
     assert [e["id"] for e in ch.enemies] == ["Barb"]
     assert ch.enemies[0]["tile"] == (4, 0)
@@ -136,15 +137,52 @@ def test_an_enemy_off_the_map_is_refused():
         load(written(tweak(enemies=[{"id": "Ghost", "tile": [9, 9], "hp": 1}])))
 
 
-def test_a_start_position_off_the_map_is_refused():
+def test_a_spawn_point_off_the_map_is_refused():
     with pytest.raises(ChapterError, match="off the map"):
-        load(written(tweak(starts=[[0, 0], [99, 0]])))
+        load(written(tweak(spawns=[{"tile": [0, 0], "role": "captain"},
+                                   {"tile": [99, 0]}])))
 
 
-def test_a_start_position_on_impassable_terrain_is_refused():
+def test_a_spawn_point_on_impassable_terrain_is_refused():
     """You cannot deploy into a wall, and finding out mid-battle is too late."""
     with pytest.raises(ChapterError, match="impassable"):
-        load(written(tweak(starts=[[4, 1]])))
+        load(written(tweak(spawns=[{"tile": [4, 1], "role": "captain"}])))
+
+
+def test_two_spawn_points_cannot_share_a_tile():
+    with pytest.raises(ChapterError, match="share the tile"):
+        load(written(tweak(spawns=[{"tile": [0, 0], "role": "captain"},
+                                   {"tile": [0, 0]}])))
+
+
+def test_exactly_one_spawn_is_the_captains():
+    """Chrom's position is fixed in preparation, so the map has to name it."""
+    ch = load(written())
+    assert ch.captain_spawn == (0, 0)
+    with pytest.raises(ChapterError, match="captain"):
+        load(written(tweak(spawns=[{"tile": [0, 0]}, {"tile": [0, 1]}])))
+    with pytest.raises(ChapterError, match="captain"):
+        load(written(tweak(spawns=[{"tile": [0, 0], "role": "captain"},
+                                   {"tile": [0, 1], "role": "captain"}])))
+
+
+def test_the_captain_is_offered_the_first_slot():
+    ch = load(written(tweak(spawns=[{"tile": [0, 1], "role": "any"},
+                                    {"tile": [0, 0], "role": "captain"}])))
+    assert ch.spawn_tiles() == [(0, 0), (0, 1)]
+
+
+def test_a_chapter_carries_no_player_data():
+    """Levels, stats, inventory and class belong to the run, not the map.
+
+    The same chapter is replayed by different rosters at different levels, so
+    a map that knew Chrom's HP would be wrong the moment he levelled.
+    """
+    ch = load(written())
+    assert not hasattr(ch, "players")
+    for spawn in ch.spawns:
+        assert set(spawn) <= {"tile", "role", "label"}
+    assert all(s["side"] == "enemy" for s in ch.enemy_specs())
 
 
 def test_duplicate_unit_ids_are_refused():
@@ -181,7 +219,7 @@ def test_reinforcements_become_a_log_entry():
     ch = load(written())
     log = Log(rules=Rules(ch.grid()))
     log.append(A.battle_started(chapter=ch.number, seed=1), source="authored")
-    log.append(A.deployed(ch.deployment(ROSTER)), source="authored")
+    log.append(A.deployed(deploy(ch, ROSTER)), source="authored")
     log.append(A.turn_began(3, "enemy"))
     log.append(A.reinforcements_arrived(ch.spawn_specs(3)), source="authored")
     st = log.state()
@@ -202,9 +240,27 @@ ROSTER = [{"unit": "Chrom", "hp": 41, "mov": 5, "reach": [1]},
           {"unit": "Robin", "hp": 38, "mov": 5, "reach": [1, 2]}]
 
 
-def test_deployment_places_units_on_the_start_tiles():
+def deploy(ch, roster):
+    """What a preparation screen will do: the run's units onto the map's tiles.
+
+    It lives in the test because preparation belongs to the run, and the run
+    model does not exist yet -- but note how little there is to it. The
+    chapter contributes tiles and enemies; everything about who is standing
+    there comes from the caller.
+    """
+    tiles = ch.spawn_tiles()
+    if len(roster) > len(tiles):
+        raise ChapterError(
+            f"{ch.number} has {len(tiles)} spawn points, asked for "
+            f"{len(roster)}")
+    specs = [{**dict(u), "side": "player", "tile": tiles[i]}
+             for i, u in enumerate(roster)]
+    return specs + ch.enemy_specs()
+
+
+def test_the_run_supplies_units_and_the_chapter_supplies_tiles():
     ch = load(written())
-    specs = ch.deployment(ROSTER)
+    specs = deploy(ch, ROSTER)
     assert [s["unit"] for s in specs if s["side"] == "player"] == \
         ["Chrom", "Robin"]
     assert [s["tile"] for s in specs if s["side"] == "player"] == \
@@ -213,10 +269,24 @@ def test_deployment_places_units_on_the_start_tiles():
     assert [s["unit"] for s in specs if s["side"] == "enemy"] == ["Barb"]
 
 
-def test_deploying_more_units_than_slots_is_refused():
+def test_the_captain_slot_takes_the_first_unit_offered():
+    """Chrom goes where the map says the captain stands."""
+    ch = load(written(tweak(spawns=[{"tile": [0, 1], "role": "any"},
+                                    {"tile": [0, 0], "role": "captain"}])))
+    specs = deploy(ch, ROSTER)
+    assert specs[0]["unit"] == "Chrom" and specs[0]["tile"] == (0, 0)
+
+
+def test_more_units_than_spawn_points_is_refused():
     ch = load(written())
-    with pytest.raises(ChapterError, match="slots|start"):
-        ch.deployment(ROSTER + [{"unit": "Frederick", "hp": 30}])
+    with pytest.raises(ChapterError, match="spawn points"):
+        deploy(ch, ROSTER + [{"unit": "Frederick", "hp": 30}])
+
+
+def test_only_enemies_come_from_the_map():
+    ch = load(written())
+    assert [s["unit"] for s in ch.enemy_specs()] == ["Barb"]
+    assert all(s["side"] == "enemy" for s in ch.enemy_specs())
 
 
 # ---------------------------------------------------------------- round trip
@@ -227,6 +297,7 @@ def test_a_chapter_survives_save_and_load():
     again = load(out)
     assert again.number == ch.number
     assert again.rows == ch.rows
+    assert again.spawns == ch.spawns
     assert again.enemies == ch.enemies
     assert again.reinforcements == ch.reinforcements
 
@@ -248,7 +319,7 @@ def test_a_unit_deployed_without_hp_is_refused_loudly():
     log = Log(rules=Rules(ch.grid()))
     log.append(A.battle_started(chapter=ch.number, seed=1), source="authored")
     with pytest.raises(ValueError, match="hp"):
-        log.append(A.deployed(ch.deployment([{"unit": "Chrom"}])),
+        log.append(A.deployed(deploy(ch, [{"unit": "Chrom"}])),
                    source="authored")
 
 
@@ -256,7 +327,7 @@ def test_the_grid_drives_the_movement_rules():
     ch = load(written())
     log = Log(rules=Rules(ch.grid()))
     log.append(A.battle_started(chapter=ch.number, seed=1), source="authored")
-    log.append(A.deployed(ch.deployment(ROSTER)), source="authored")
+    log.append(A.deployed(deploy(ch, ROSTER)), source="authored")
     log.append(A.turn_began(1, "player"))
     reach = log.rules.reachable(log.state(), "Chrom")
     assert (4, 1) not in reach                 # the wall

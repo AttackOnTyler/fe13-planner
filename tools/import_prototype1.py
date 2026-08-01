@@ -81,9 +81,18 @@ def convert(db_path: str, chapter_id: int) -> dict:
                    "SELECT * FROM map_objects WHERE chapter_id = ?",
                    (chapter_id,))]
 
-    starts = [[r["x"], r["y"]] for r in con.execute(
-        "SELECT x, y FROM chapter_players WHERE chapter_id = ? ORDER BY id",
-        (chapter_id,))]
+    # Prototype 1 stored whole player units on the map -- name, level, stats,
+    # weapon. Only their POSITIONS survive the trip: a chapter defines where
+    # your side may stand, never who stands there. Levels, stats, inventory
+    # and class belong to the run, and the same map is replayed by different
+    # rosters. The first slot becomes the captain's, which is a guess the
+    # importer prints so you can correct it.
+    spawns = []
+    for i, r in enumerate(con.execute(
+            "SELECT x, y FROM chapter_players WHERE chapter_id = ? ORDER BY id",
+            (chapter_id,))):
+        spawns.append({"tile": [r["x"], r["y"]],
+                       "role": "captain" if i == 0 else "any"})
 
     enemies = []
     for r in con.execute(
@@ -111,11 +120,10 @@ def convert(db_path: str, chapter_id: int) -> dict:
         "number": ch["number"], "name": ch["name"],
         "kind": ch["kind"] or "main",
         "objective": ch["objective"] or "rout",
-        "deploy_slots": ch["deploy_slots"] or len(starts) or 1,
         "size": [w, h],
         "legend": legend,
         "rows": rows,
-        "starts": starts,
+        "spawns": spawns,
         "objects": objects,
         "enemies": enemies,
         # Prototype 1 had no model for these at all, which is why every
@@ -137,8 +145,10 @@ def main(argv):
     print(f"{chapter.number} {chapter.name}  {chapter.size[0]}x{chapter.size[1]}"
           f"  {len(chapter.legend)} terrains"
           f"  {len(chapter.enemies)} enemies"
-          f"  {len(chapter.starts)} starts")
+          f"  {len(chapter.spawns)} spawn points")
     print(f"wrote {path}")
+    print(f"captain spawn: {chapter.captain_spawn}  -- guessed from the first "
+          f"unit prototype 1 had placed; correct it if Chrom stands elsewhere.")
     if not chapter.reinforcements:
         print("note: no reinforcements -- prototype 1 could not record them, "
               "so add any waves this chapter has.")

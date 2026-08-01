@@ -4,7 +4,6 @@
   "name": "Premonition: Invisible Ties",
   "kind": "main",
   "objective": "Rout the enemy",
-  "deploy_slots": 2,
   "size": [
     25,
     25
@@ -97,15 +96,21 @@
     "________|_______|________",
     "_________________________"
   ],
-  "starts": [
-    [
-      2,
-      3
-    ],
-    [
-      1,
-      4
-    ]
+  "spawns": [
+    {
+      "tile": [
+        2,
+        3
+      ],
+      "role": "captain"
+    },
+    {
+      "tile": [
+        1,
+        4
+      ],
+      "role": "any"
+    }
   ],
   "objects": [],
   "enemies": [
