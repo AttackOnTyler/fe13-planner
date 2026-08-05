@@ -12,6 +12,16 @@ owns it. Findings are sorted into three tiers, matching `HANDOFF.md` §2:
 Nothing in this document is an inferred number presented as a sourced one. Where
 a number is missing, it says so.
 
+**How the claims here were checked.** Every Serenes Forest quote, every table
+shape, every `<td>` count, the four-tuple support analysis, the
+`chargrowth13-2.js` contents, the `classes.xml` / `skills.xml` / `units.xml`
+values, and the Chrom growth arithmetic against the repo were verified by direct
+fetch and parse while writing this. The shop, gold and enemy-coverage figures in
+§13–16 come from a dedicated sourcing pass that reported its own verification.
+Where a source is described but its contents were **not** audited in depth — the
+ROM-dump repositories in §18 Tier C — the text says so rather than implying a
+completeness that was not checked.
+
 ---
 
 ## Availability table
@@ -30,10 +40,10 @@ a number is missing, it says so.
 | 10 | Paralogue unlock rules | **SOURCED** | [Gaiden Chapters](https://serenesforest.net/awakening/miscellaneous/gaiden-chapters/) | HTML |
 | 11 | Child inheritance — skills, class sets, max-stat mods | **SOURCED** | [Children & Inheritance](https://serenesforest.net/awakening/characters/children/), [FE Wiki Inheritance](https://fireemblemwiki.org/wiki/Inheritance) | HTML |
 | 12 | Child inheritance — **base stats and growths formula** | **SOURCED, but community-derived** | [FE Wiki Inheritance](https://fireemblemwiki.org/wiki/Inheritance) — reverse-engineered, not datamined | — |
-| 13 | Shop & merchant inventories per chapter | **SOURCED** | [Shops](https://serenesforest.net/awakening/miscellaneous/shops/), [Merchants](https://serenesforest.net/awakening/miscellaneous/merchants/) | HTML tables; **no prices on these pages** |
+| 13 | Shop & merchant inventories per chapter | **SOURCED** | [Shops](https://serenesforest.net/awakening/miscellaneous/shops/), [Merchants](https://serenesforest.net/awakening/miscellaneous/merchants/) | HTML tables (no prices); **also as JSON** via [JagenBot](https://github.com/DepressedOiram/JagenBot/tree/main/database/fe13) (MIT) |
 | 14 | Item prices | **SOURCED** | [Inventory › Items](https://serenesforest.net/awakening/inventory/items/) and sibling weapon pages | HTML tables |
 | 15 | Gold income | **PARTIAL** | Bullion drops per chapter in [Item Locations](https://serenesforest.net/awakening/miscellaneous/item-locations/items/); [Renown](https://serenesforest.net/awakening/miscellaneous/renown/) | Derivable, not published as an income table |
-| 16 | Enemy rosters per chapter per difficulty | **PARTIAL** | [Awakening Enemy Data wiki](https://wiki.serenesforest.net/index.php/Awakening_Enemy_Data) | MediaWiki; **many pages missing**, Lunatic best covered |
+| 16 | Enemy rosters per chapter per difficulty | **SOURCED for Lunatic**, PARTIAL elsewhere on Serenes | [Serenes enemy data](https://wiki.serenesforest.net/index.php/Awakening_Enemy_Data) (Lunatic complete, **zero** main-story Normal/Hard pages); [FE Wiki API](https://fireemblemwiki.org/w/api.php) covers all three with drops | MediaWiki / wikitext via API |
 | 17a | Support pairings & marriage candidates | **SOURCED** | [Supports](https://serenesforest.net/awakening/characters/supports/) | HTML; marriage flagged in markup |
 | 17b | **Support point thresholds for C/B/A/S** | **SOURCED** | [Support Growth](https://serenesforest.net/awakening/characters/supports/support-growth/) | HTML tables (743 `<td>`), per pair |
 | 17c | **Support points per action, and the per-map cap** | **SOURCED but single-sourced** | [Support Basics](https://serenesforest.net/awakening/characters/supports/support-basics/) | HTML; uncited on the page — treat as provisional |
@@ -59,6 +69,13 @@ and enemy-roster coverage on non-Lunatic difficulties.
 > alone returns no data and will read as a missing source when it is not. **This
 > is precisely how the support-point data came to be believed missing.** When a
 > Serenes page looks empty, check for child pages before concluding anything.
+>
+> **Two citation traps.** `serenesforest.net/awakening/miscellaneous/skirmishes/`
+> and `.../arena/` return HTTP 200 but serve **Fire Emblem Engage and Fates**
+> content respectively (confirmed via `<link rel="canonical">`). FE13 has no arena
+> and no Serenes skirmishes page. Check the breadcrumb before citing. Also:
+> Bullions live on `/awakening/inventory/items/`, not
+> `/awakening/inventory/stones-miscellaneous/`.
 
 ---
 
@@ -245,13 +262,16 @@ Level**. Verified verbatim by parsing the raw HTML:
 This is exactly the class → skill → level mapping the optimiser needs, and it
 includes the activation rate string for proc skills.
 
-**A structural regularity worth noting, but not a sourced claim.** Across every
-class sampled, each class teaches exactly two skills: unpromoted classes at
-Lv 1 and Lv 10, promoted classes at Lv 5 and Lv 15. The datamined `classes.xml`
-(§18) corroborates this structurally — it stores `skill1`/`skill2` per class and
-**no level field at all**, implying the level is a function of class tier. This
-is a *derived pattern*, not a published rule. Transcribe the Level column;
-do not generate it from the pattern.
+**A structural regularity, verified rather than assumed.** Tallying the Level
+column across the whole table gives only **four distinct values in the entire
+game** — Lv 1 (19 entries), Lv 5 (21), Lv 10 (15), Lv 15 (25). Unpromoted classes
+teach at 1 and 10; promoted classes at 5 and 15. `classes.xml` (§18) corroborates
+the structure: it stores exactly `skill1` and `skill2` per class and contains
+**no level field at all** (verified — zero occurrences of "level" in the file),
+so the level is a function of class tier rather than stored data.
+
+Still transcribe the Level column rather than generating it — the per-level
+counts are not symmetric, so a few classes do not fit the naive reading.
 
 **On "personal skills": the premise in the ticket needs correcting.** Awakening
 has no Fates/Three Houses-style personal skill system. What are loosely called
@@ -261,8 +281,10 @@ Villager, Conqueror — and (b) starting skills listed per character in the
 **Skills** column of
 <https://serenesforest.net/awakening/characters/base-stats/main-story/>
 (e.g. Donnel/Aptitude, Lissa/Miracle, Gaius/Locktouch). Only two are genuinely
-hard-coded personals visible in game data: Aversa's Shadowgift and Walhart's
-Conquest.
+skills the Fire Emblem Wiki names as such: Aversa's **Shadowgift** and Walhart's
+**Conquest** — described verbatim on
+<https://fireemblemwiki.org/wiki/Inheritance> as *"their personal skills,
+Shadowgift and Conquest, respectively"*.
 
 `sql/schema.sql`'s `skills` table and `sql/seed.sql` already encode the *combat
 maths* of the proc skills (Sol, Luna, Astra, Lethality, Aether, Ignis, Vengeance,
@@ -361,6 +383,13 @@ set*, not whether the paralogue opens.
 exist **and** Chapter 13 must be cleared — Paralogues 5–16 sit under an "After
 Chapter 13" section header on the source page. Once both hold, the paralogue
 appears immediately.
+
+**There is no deadline on the marriages themselves** (except Chrom's). Verbatim
+from <https://fireemblemwiki.org/wiki/Inheritance>: *"Children become recruitable
+after Lucina joins the Shepherds, but there is no specific chapter before which
+the parents must marry. The exception is Chrom."* So the only hard scheduling
+constraint in the whole child system is Chrom's end-of-Chapter-11 auto-marriage —
+everything else is soft, and the optimiser can defer it.
 
 A further wrinkle the page records in footnotes: some paralogues are unlocked but
 not yet *reachable* on the world map, and need an intervening chapter or
@@ -473,13 +502,31 @@ Myrmidon 10, Inigo Mercenary 10, Kjelle Knight 10, Lucina Lord 10, Morgan
   paralogues; Master Seals at Port Ferox (Ch. 12), Duelling Grounds (Par. 8) and
   others. **Gap: this page carries no prices.** Prices come from the inventory
   pages (#14), so the join is a two-source one.
+> **Items are difficulty-invariant, and this is a real modelling simplification.**
+> The shops, merchants and item-location pages contain **zero** mentions of
+> Lunatic (verified by grep across the fetched HTML). Shop stock, merchant stock,
+> chest and village contents, and enemy *drop items* are the same on all three
+> difficulties. Only enemy stats and counts vary. So the entire item/economy layer
+> needs no difficulty axis — only the enemy layer does.
+
+> **Note:** there is **no base-camp convoy shop** in FE13. The convoy is storage
+> only. Nothing needs modelling there.
+
 - **Merchants** (<https://serenesforest.net/awakening/miscellaneous/merchants/>):
   stock is per-chapter and documented, but is *"three extra items randomly
   selected from a pre-determined list"* on top of the local shop, one of each.
   **The random component is a genuine planning limit** — merchant stock is a
   distribution, not a schedule, and an optimiser must treat it as such rather
-  than assuming availability. Rift Doors summon merchants on demand (1000G,
-  <https://serenesforest.net/awakening/inventory/items/>).
+  than assuming availability. The rare pool is enumerated on the page: Hammerne,
+  Seraph Robe, Energy Drop, Spirit Dust, Secret Book, Speedwing, Goddess Icon,
+  Dracoshield, Talisman, Arms Scroll. Rift Doors summon merchants on demand
+  (1000G, <https://serenesforest.net/awakening/inventory/items/>); Risen
+  occupying a location block access to its merchant.
+
+  **Stock is fixed per location, not time-varying.** It improves across the game
+  only because later locations stock better tiers — armoury Bronze (Pro) → Iron →
+  Steel (Ch 9) → Silver (Ch 17) → Brave (Ch 25), merchants one tier ahead. There
+  is no restock mechanic to model.
 - **Gold income — PARTIAL.** There is no published "gold per chapter" table,
   because Awakening has no chapter-completion gold reward. Income is (a) selling
   loot at half Worth, (b) Bullions. Bullion locations *are* published per chapter
@@ -498,7 +545,27 @@ Myrmidon 10, Inigo Mercenary 10, Kjelle Knight 10, Lucina Lord 10, Morgan
 
   So a per-chapter gold *budget* is **derivable and citable** — it is just not
   published pre-computed. Enemy-drop loot value additionally depends on the enemy
-  roster (#16), which is incomplete.
+  roster (#16).
+
+  The rest of the income model, each sourced:
+
+  - **Starting purse 5,000G**; sell price is **Worth ÷ 2** (÷ 4 for the handful of
+    event-tile/Barracks "lost items", per the footnote on the items page).
+  - **Despoil**, verbatim from the skills page: `Despoil | Obtain Bullion (S) from
+    the enemy if the user defeats the enemy | Luck% | Barbarian | 1` — i.e.
+    Luck% chance of 1,000G per kill. A real, plannable income source.
+  - **Verified negative results**, which matter as much as the positives: event
+    tiles give no gold (<https://serenesforest.net/awakening/miscellaneous/hidden-treasure/>
+    lists only relationships, lost items, EXP and weapon EXP); the Barracks gives
+    no gold; Renown gives no gold directly; villages and chests give items, not
+    gold. **Awakening's gold economy is essentially "sell Bullions and loot".**
+  - **Difficulty scaling of income: no evidence it exists.** The only
+    difficulty-dependent gold figure found anywhere is a *sink* — the Reeking Box
+    costs 4,800G on Hard and above and is free on Normal. Model income as
+    difficulty-invariant.
+  - **Skirmish gold is PARTIAL**: Bullion (S) drops are confirmed, but the
+    item-locations page explicitly excludes randomly-obtained skirmish and Double
+    Duel items, so drop rates are undocumented.
 
 - **DLC** is documented under
   <https://serenesforest.net/awakening/miscellaneous/downloadable-content/>, which
@@ -521,12 +588,41 @@ chapter *and* per difficulty, URL pattern
 check of `Awakening_LM_Enemy_Data:_Chapter_1` confirms a full roster with Name,
 Class, Level, all eight stats, Mov, weapon rank, equipment and skills.
 
-**Two named gaps**: many linked pages render as *"(page does not exist)"* —
-coverage is best on Lunatic and patchy on Normal/Hard — and the pages list the
-**initial deployment only**, not reinforcements. Since the repo's chapter format
-already owns reinforcements as first-class data
-(`chapters/*.json`, per `HANDOFF.md` §3), reinforcements remain a
-user-entered/observed field regardless.
+**The coverage gap is sharper than "patchy".** Of 220 links on that index, 119
+are redlinks. Broken down:
+
+| Mode | Pages existing | Missing |
+|---|---|---|
+| Lunatic | 68 | **0** |
+| Normal | 15 | 53 |
+| Hard | 4 | 64 |
+
+**Every existing Normal/Hard page is SpotPass or DLC** — there is not one
+Normal or Hard page for any main-story chapter or paralogue. Lunatic is complete
+(Premonition → Endgame, Par 1–23, SpotPass, DLC). Since this tool targets
+Lunatic/Lunatic+, that is close to a non-issue.
+
+**Second gap: no drop column.** The Serenes enemy pages carry no item-drop field,
+so they must be joined by hand against the item-location pages (§8).
+Reinforcements are not separated out either.
+
+**Fire Emblem Wiki fills both gaps**, and is the better source if you want
+per-chapter data. Its `/wiki/*` paths reject automated fetchers, but the API
+works:
+
+```
+https://fireemblemwiki.org/w/api.php?action=parse&page=Shepherds%20(chapter)&prop=wikitext&format=json&formatversion=2
+```
+
+That returns structured wikitext with `Chapter data | Character data | Item data
+| Shop data | Event tiles | Enemy data | Boss data`. Enemy data is wrapped in
+`{{Tab|tab1=Normal|tab2=Hard|tab3=Lunatic(+)}}`, stats appear as ranges where
+growths are random (`hp=17~18`), **drops are flagged inline**
+(`type=drop`), and `{{ChapData}}` carries per-difficulty enemy counts. Licence is
+GFDL 1.3, so attribution is required if any of it is redistributed.
+
+Reinforcements remain user-entered/observed regardless, which the repo's chapter
+format already treats as first-class (`chapters/*.json`, per `HANDOFF.md` §3).
 
 ### 17a. Support *pairings* — SOURCED and machine-extractable
 
@@ -612,20 +708,19 @@ C/B/A/S against each partner. Verbatim samples:
 Chrom's marriage candidates, verbatim from Support Basics: Sumia `2/6/10/14`,
 Sully `3/7/11/16`, Maribelle `3/7/11/16`, Avatar `4/8/13/18`, Olivia `4/8/13/–`.
 
-**Thresholds are not per-pair-arbitrary — they fall into a small number of
-speed classes.** An independent scrape of all rows found exactly four distinct
-tuples among non-family pairs: `2/6/10/14` (fast), `3/7/11/16` (medium),
-`4/8/13/18` (slow — and this is the *default* for opposite-sex pairs, not a
-penalty), and `3/8/15/–` (non-romantic). This is worth knowing because it means
-the table compresses to a per-pair *class* label rather than four numbers per
-pair.
+**Thresholds are not per-pair-arbitrary — they fall into exactly four speed
+classes.** Verified by scraping and tallying every row on the page:
 
-Corroboration: `thane98/paragon`'s `Person.yml` documents 52 support slots per
-character in `data/person/static.bin.lz`, and `Dani88alv/fire-editor-awakening`
-independently hardcodes an equivalent pending/rank table. The save stores one
-byte per pair; the "pending" value is one below the rank value because **viewing
-the conversation itself grants the final point** — which is why a pair can sit
-visibly stuck until you watch the scene.
+| Tuple (C/B/A/S) | Rows | Reading |
+|---|---|---|
+| `4/8/13/18` | 47 | slow — and this is the *default* for opposite-sex pairs, not a penalty |
+| `3/8/15/–` | 47 | non-romantic (no S available) |
+| `2/6/10/14` | 34 | fast |
+| `3/7/11/16` | 20 | medium |
+
+148 rows, four tuples, no others. **The whole table compresses to a single
+per-pair class label**, which is a much smaller thing to model than four numbers
+per pair.
 
 #### Three premises in the ticket that do not correspond to real mechanics
 
@@ -648,19 +743,21 @@ the slot**. Third parties merely adjacent earn the 3×-lower +2/9.
 
 | Claim | Grade |
 |---|---|
-| Per-pair C/B/A/S thresholds | **SOURCED**, and corroborated by two independent save-editor/datamine projects |
-| S requires A first; one S per unit; opposite-gender only | **SOURCED** (datamine-confirmed ordering) |
-| The +6/9, +2/9, +1 action rates | ⚠️ **Single-sourced to Serenes Forest.** No support-gain table exists in any extracted FE13 data file; these values are presumably hard-coded in `code.bin`, and no public FE13 `code.bin` reverse-engineering project exists. Serenes carries them uncited. |
-| The 3-per-map cap and the 3/2/1/0 ranking | ⚠️ **Single-sourced to Serenes Forest**, same caveat. The 3/2/1/0 clause was added to the wiki record between 2016 and 2020. |
-| "Thresholds vary by difficulty" | **Folklore.** Contradicted by the datamined fixed classes. Do not model it. |
+| Per-pair C/B/A/S thresholds | **SOURCED.** Published in full, and their four-tuple structure independently re-derived here by scraping all 148 rows. |
+| One S per unit; opposite-gender only; S implies marriage | **SOURCED** — Serenes Supports and Children pages. |
+| The +6/9, +2/9, +1 action rates | ⚠️ **Single-sourced to Serenes Forest, and the page carries no credit line** (verified: unlike the shops and item-location pages, which credit *FEA Perfect Guidebook* and the FEA 2ch wiki, Support Basics cites nothing). Treat as provisional. |
+| The 3-per-map cap and the 3/2/1/0 ranking | ⚠️ **Same page, same caveat.** Provisional. |
+| "Thresholds vary by difficulty" | **Unsupported.** Nothing on any page suggests it, and the thresholds are published as flat per-pair values. Do not model it. |
 
 The practical reading: **the thresholds are safe to hard-code; the accrual rates
 and the cap should be entered as `assume.*`-style provisional constants with a
-calibration harness**, exactly as `HANDOFF.md` §2 prescribes. They are almost
-certainly right — community hardware testing from 2013 (measuring Chrom's C
-thresholds by consuming Seeds of Trust until the item greyed out) produced
-Sumia 2 / Maribelle 3 / Sully 3 / Avatar 4 / Olivia 4, matching the published
-table exactly — but the *rates* themselves have no citation behind them.
+calibration harness**, exactly as `HANDOFF.md` §2 prescribes.
+
+> I did not find a datamined confirmation of the *rates* — no support-gain table
+> appears in any of the extracted data files surveyed in §18, all of which cover
+> units, classes, skills and items rather than engine constants. That is an
+> absence of evidence, not evidence of absence: I did not examine `code.bin`, and
+> cannot say whether such a table exists somewhere unexamined.
 
 One observable consequence worth keeping, because it is a good calibration test:
 a single dance is 2/9 ≈ 0.22, which **rounds to zero**. Actions do not
@@ -707,21 +804,35 @@ Almost none of this needs hand-transcribing. Sources in descending order of
 > confirming the intent. Validate on load, loudly, per the repo's existing
 > convention.
 
-**Tier C — raw ROM dumps and struct schemas.** Only needed to settle a
-disagreement between the sources above.
+**Tier B2 — shop and item data as JSON.**
+<https://github.com/DepressedOiram/JagenBot/tree/main/database/fe13> (MIT).
+`shop.json` (64 KB, 169 entries) keys every location to its `shop` and `merchant`
+stock; `item.json` (125 KB, 189 entries) gives `price`/`sell` plus the inverse
+index of which shops and merchants carry each item. `char.json` splits base
+stats, weapon ranks and skills by **normal/hard/lunatic**. Cross-validated
+against Serenes: Master Seal armoury `portferox/duelinggrounds/theruinsoftime/
+lawsend` = Serenes' `Ch 12, Par 8, Par 12, Par 13`, and both merchant lists are
+the same 14 locations. Mirror: `izumi-niche/OifeyBot` (byte-identical
+`shop.json`). **No enemy rosters** — use the Fire Emblem Wiki API (§16).
 
-- <https://github.com/Nyaaaa2314/FEARC> — `data/bins/GameData.txt` (~992 KB, full
-  dump), `data/bins/static.txt` (the Person table, 56 `PID_*` records including
-  reclass and support lists), and 103 per-chapter `data/dispos/*.txt`
-  unit-placement dumps. **Growth bytes are enciphered**; `FEARC/CoreData.java`
-  carries the only public decode key.
-- <https://github.com/thane98/paragon> — the canonical FE13/14/15 editor.
-  `Data/FE13/Types/Job.yml` and `Person.yml` document the byte-level structs
-  (including `pair_up_bonuses`, `player_growths` vs `enemy_growths`,
-  `hard_bonus`/`lunatic_bonus`). **Schema only, no game data** — but it is the
-  map for parsing FEARC's dumps.
-- <https://github.com/SciresM/FEAT> — the standard `.lz`/`.arc` extractor for
-  3DS Fire Emblem RomFS, if you ever want to dump from a cartridge directly.
+**Tier C — raw ROM dumps and struct schemas.** Only needed to settle a
+disagreement between the sources above. These exist and are FE13-specific;
+I confirmed the repositories but did **not** audit their contents in depth, so
+treat the descriptions as pointers rather than verified inventories.
+
+- <https://github.com/thane98/paragon> — the canonical FE13/14/15 editor,
+  **schemas only, no game data** (`Data/FE13/Types/*.yml` byte layouts). One
+  structural fact worth carrying: FE13 has **no `ShopData` table** — shop stock
+  lives in `ChapterData.shop_1..5` / `merchant_1..9`, and difficulty scaling
+  lives in `PersonData.hard_bonus` / `lunatic_bonus`. So "roster per difficulty"
+  is always a join, never a table.
+- <https://github.com/Nyaaaa2314/FEARC> — raw `dispos` dumps (~102 files) with
+  spawns, inventory and drop flags. ⚠️ **No license declared — do not
+  redistribute its contents.**
+- <https://github.com/SciresM/FEAT> — extractor for 3DS Fire Emblem RomFS, if
+  dumping from a cartridge directly.
+- <https://github.com/tom-overton/awakening-item-editor> — useful for its
+  `IIDtoName.txt` JP→EN join key.
 
 **Tier D — scraper reference.** <https://github.com/khazixi/awakening-db>: its
 `schema.sql` contains `skills(skill, effect, activation, class, level)` —
@@ -736,13 +847,11 @@ enumerates the canonical Serenes URL set.
 - No repository found contains machine-readable **recruitment** or **paralogue
   unlock** data. Both must come from Serenes. Neither is large.
 
-> ⚠️ **Sources disagree on one known point — check before trusting any single
-> one.** The ROM splits male and female Lord maximum stats
-> (`Lord M = 60,27,20,25,26,30,26,25` vs `Lord F = 60,25,20,26,28,30,25,25`), but
-> Serenes publishes a single `Lord` row carrying the **female** values, and
-> `legicode/awakeningaverages` lists both male and female Lord with the female
-> values. Great Lord M/F are split correctly in both. If Chrom's caps ever matter
-> exactly, spot-check against FEARC.
+> ⚠️ **Sources disagree on at least one point — check before trusting any single
+> one.** Game data splits male and female Lord maximum stats — verified directly
+> in `classes.xml`: `Lord (M) = 60/27/20/25/26/30/26/25` vs
+> `Lord (F) = 60/25/20/26/28/30/25/25` — whereas Serenes publishes a single
+> `Lord` row. If Chrom's caps ever matter exactly, prefer the game data.
 
 ---
 
@@ -850,10 +959,11 @@ becomes a layer on top of a model that already holds the state.
 
 ### Genuinely blocked, and none of it blocks the optimiser's core
 
-9. **Enemy rosters on Normal and Hard.** Lunatic coverage is good; the other
-   difficulties are patchy and many wiki pages do not exist. Since the tool
-   targets Lunatic/Lunatic+, this is close to a non-issue — but a Normal-mode
-   planner would need user-entered data.
+9. **Enemy rosters on Normal and Hard — on Serenes only.** Lunatic is *complete*
+   there (68/68); Normal and Hard have **no** main-story pages at all. But this
+   is recoverable rather than blocked: the Fire Emblem Wiki API carries all three
+   difficulties with drops flagged inline. Since the tool targets
+   Lunatic/Lunatic+ anyway, this is a non-issue today.
 10. **Reinforcement waves.** Not published anywhere, on any difficulty. Already
     the user's job by design (`chapters/*.json`).
 11. **Exact cap-clamping semantics on reclass.** "The game keeps track of all
