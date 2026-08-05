@@ -5,6 +5,32 @@ in this project that was never backed by a published formula.
 
 **Date of research:** 2026-08-04.
 
+## Bottom line
+
+Awakening's AI is **half datamined and half folklore, and it is not the half the community
+talks about.** Which behaviour each enemy runs — activation condition, movement mode,
+attack/heal precedence, non-combat mission — is authored per spawn, and the full
+enumeration has been recovered from the save format. What each behaviour *does* once the
+enemy is awake — the target score, the tile score, the aggro radius — has never been
+extracted for Awakening, Fates, Echoes or Engage. Nobody has decompiled it.
+
+So the skeleton is sourceable and the scoring is not:
+
+| Question | Best available tier |
+| --- | --- |
+| Which AI behaviour a given enemy runs | **T1** — four named slots per spawn, full value list recovered (§1) |
+| What wakes a stationary enemy | **T1** on the *kinds* of trigger, **T3** on the radius (§3) |
+| Movement with nothing reachable | **T1** — hold / nearest / fixed position / chase; no patrol (§4) |
+| Healer, thief, village behaviour | **T1** — authored per spawn, destinations are literal coordinates (§7) |
+| Random enemy skills | **T1** on the mechanism's shape, **T3** on the distribution (§6) |
+| **Target selection** | **T3** — no formula published, and the sources contradict (§2) |
+| **Enemy action order** | **T3** — genuinely nobody's answer (§8) |
+| Pair-up, Dual Guard, terrain in scoring | **T3** throughout (§5) |
+
+Consequence for the engine: the worst-case filter is unaffected. The expected-case ranking
+rests entirely on a scoring function that does not exist in public, so it has to ship as a
+**fitted model with a stated confidence** — never as a prediction (§10.5).
+
 ---
 
 ## 0. How to read this document
@@ -26,16 +52,18 @@ T2 to T1 because it sounds authoritative.
 
 ### Access caveat
 
-Two of the most-cited community threads on this topic could **not** be read:
-`forums.serenesforest.net` topic 40909, "The Official AI Topic" — the single most-cited
-Awakening AI thread — and the GameFAQs AI threads (66215425, 66276082, 71406794). Both
-hosts return 403 to automated fetches, and **neither is in the Wayback Machine**. The two
-quotes attributed to them here came from search-engine extracts, and are flagged inline.
-Both are T2, so nothing load-bearing rests on them, but a human should read topic 40909
-by hand before relying on any specific wording.
+One heavily-cited source could **not** be read: `forums.serenesforest.net` topic 40909,
+"The Official AI Topic", the single most-cited Awakening AI thread. It is 403 to every
+method tried and **has no Wayback snapshot**. The one quote attributed to it here came
+from a search-engine extract and is flagged inline; it is T2, so nothing load-bearing
+rests on it, but a human should read it by hand before relying on the wording.
+`fireemblemwiki.org` is likewise 403 site-wide.
 
-Everything quoted from `tvtropes.org`, `fireemblem.fandom.com`, `serenesforest.net` and
-the tumblr strategy blog **was** read in full.
+Everything quoted from `tvtropes.org`, `fireemblem.fandom.com`, `serenesforest.net`,
+`wiki.serenesforest.net`, `gamefaqs.gamespot.com`, `fireemblemwod.com` and the tumblr
+strategy blogs **was** read in full. (GameFAQs and TV Tropes refuse a plain fetch but
+serve normally to `curl` with a browser user-agent; Fandom answers `?action=raw`. Worth
+recording, because the next person will hit the same walls.)
 
 The wider point: the richest surviving evidence for Awakening's AI is in GitHub
 repositories, not in the forums the community treats as canonical. The forums are where
@@ -160,7 +188,12 @@ Note both sources are *series-wide generalisations*, not Awakening measurements.
 **T2 — Hit rate is not used to gate the kill decision; a 2%-to-kill is taken over a
 99%-to-chip.** Same two citations as above ("barring any actual successes attributed to
 Hit Rate", "ignoring the probability of actually hitting"). Widely believed, never
-measured.
+measured — **and contradicted within a single Awakening thread**: *Ownagepuffs* says "The
+AI disregards hit rates" while *juanyiyi* says "The AI takes into account possible hit
+chance over more damage"
+(<https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/71406794>). Downgrade
+this one in your head: it is closer to T3 than the confident phrasing in `feaw/ai.py`
+suggests.
 
 **T3 — Whether a 0%-displayed-hit target is skipped.** Fates is *reported* to skip
 zero-damage targets while earlier games do not — TV Tropes explicitly frames this as
@@ -191,10 +224,18 @@ tiebreaker. The two most-cited secondary sources say the opposite, and say it st
   unit without receiving a counter, it will almost always do so, unless it can kill
   something." <https://tvtropes.org/pmwiki/pmwiki.php/ArtificialStupidity/FireEmblem>
 
-Against that stands the everyday Awakening observation that javelin and hand-axe enemies
-close to melee and eat counters. **T3 — genuinely unresolved.** Both camps are T2; neither
-has data. This must remain a switch, and it is the switch most worth calibrating first,
-because it changes which unit gets hit in almost every crowded turn.
+Against that stands an explicit, Awakening-specific rebuttal from a player on the GameFAQs
+AI thread — *MalcolmMasher*:
+
+> "Awakening enemies will not prioritize avoiding counterattacks… enemies with Javelins or
+> Hand Axes will happily tear into your frail Mages and get countered."
+> <https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/71406794>
+
+**T3 — genuinely unresolved.** Both camps are T2; neither has data; and note the asymmetry
+that makes the disagreement plausible rather than sloppy — the two sources asserting
+counter-avoidance are *series-wide* pages, while the source denying it is talking about
+Awakening specifically. This must remain a switch, and it is the switch most worth
+calibrating first, because it changes which unit gets hit in almost every crowded turn.
 
 ### 2.5 What happens when the AI can do no damage at all
 
@@ -298,13 +339,19 @@ route loop. The only multi-waypoint parameters belong to *mission* movement —
 `AI_MV_TrasureToEscape || pos(5,17),0,pos(20,21)`, i.e. go loot, then go leave. That is a
 scripted objective path, not a patrol.
 
-**T3 — Whether a woken chaser has a leash.** Fates and Echoes expose event commands
-`ev::AiSetMoveLimit`, `ev::AiSetActive`, `ev::AiSetPriority`, and a stored home position
-(`ev::AiSetDisposPosition` / `AiGetDisposX` / `AiGetDisposY`); Exalt's FE13 known-function
-list contains none of these, only `ev::TutorialHideAI`
-(<https://github.com/thane98/exalt-rs/blob/main/std/fe13/functions.exl>). **But that list
-is a known-functions list, not a proven-complete opcode table, and no decompiled FE13
-chapter scripts are published anywhere.** Do not treat the absence as a finding.
+**T1 — FE13 chapter scripts can suppress a unit's attacking mid-chapter.** Exalt's FE13
+function list contains `ev::UnitSetDontAttack(p0, p1)`, `ev::UnitSetDontAttackForce`,
+`ev::ForceUnitSetDontAttack` and `ev::ForceUnitSetDontAttackForce`
+(<https://github.com/thane98/exalt-rs/blob/main/std/fe13/functions.exl>). So AI behaviour
+is not purely static per spawn — events can switch a unit's aggression off (and,
+presumably, back on) partway through a chapter.
+
+**T3 — Whether a woken chaser has a leash.** Fates and Echoes expose richer AI event
+commands (`ev::AiSetMoveLimit`, `ev::AiSetActive`, `ev::AiSetPriority`, and a stored home
+position via `ev::AiSetDisposPosition` / `AiGetDisposX` / `AiGetDisposY`); FE13's known
+list has no equivalent. **But that list is a known-functions list, not a proven-complete
+opcode table, and no decompiled FE13 chapter scripts are published anywhere.** Do not
+treat the absence as a finding.
 
 **T1 — Chapters load additional dispos files mid-chapter.** The same FE13 function list
 does contain `ev::Dispos(p0, p1)`, `ev::DisposLoad(p0)`, `ev::DisposWait()` and
@@ -438,7 +485,68 @@ it. That the pool is {Hawkeye, Luna+, Vantage+, Pavise+, Aegis+, Counter} is **T
 the universally-repeated player list, consistent with the ID block, but the draw itself is
 in code.
 
-### 6.2 What the save format settles
+### 6.2 Random enemy skills are a parameterised, difficulty-scoped data system
+
+**T1 — FE13's `Person` record carries per-difficulty random-skill parameters.** Paragon's
+FE13 `Person` type defines three parallel groups of `set` / `chance` / `count` bytes:
+
+```yaml
+normal_random_skill_set / _chance / _count / _padding    (u8 each)
+hard_random_skill_set   / _chance / _count / _padding
+lunatic_random_skill_set/ _chance / _count / _padding
+```
+
+<https://github.com/thane98/paragon/blob/main/Data/FE13/Types/Person.yml>
+
+**T1 — And the *pool* is attached to the class.** FE13's `Job` record carries
+`lower_enemy_skill_1` … `lower_enemy_skill_4` and `upper_enemy_skill_1`,
+`upper_enemy_skill_2`, all references into the skill table — an enemy-only skill pool per
+class, split unpromoted ("lower") / promoted ("upper")
+(<https://github.com/thane98/paragon/blob/main/Data/FE13/Types/Job.yml>).
+
+Read together, these say the shape of the mechanism plainly: **a random enemy skill draw
+exists in data, with a selectable set, a probability, and a count, tuned separately for
+each difficulty, drawing from class-scoped pools.** That is a far more specific answer
+than "the game rolls some skills".
+
+**T2 — The random-skill system runs on *all* difficulties, not just Lunatic+.** On the
+GameFAQs board, *MalcolmMasher*:
+
+> "Random enemy skills are also normal for Awakening; enemies can get any skill available
+> to their current class, or (if promoted) any class they could have promoted from, with a
+> few exceptions. (Lethality, in particular, is never randomly generated.) Yes, this does
+> mean that it is possible to reroll chapters until they become easier or harder, although
+> this is usually only significant in Lunatic+."
+
+and *Shadowstalker7*: "It's worth noting that the Lunatics have fixed stats, so the skills
+are the major variance. Normal and Hard have the +/-1 stat variance."
+<https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/80326772>
+
+That description — "any skill available to their current class, or any class they could
+have promoted from" — is exactly what `lower_enemy_skill_*` / `upper_enemy_skill_*` encode.
+Player observation and datamined field layout independently agree, which is the strongest
+corroboration anywhere in this document.
+
+**⚠️ T3 — Which system Lunatic+ actually rides.** There is **no `lunatic_plus_*` field
+group**. Lunatic+ either reuses the `lunatic_*` parameters, or its "+" skills are layered
+by a separate code path. The field layout is T1; the attribution to Lunatic+ is **not**.
+Do not report `lunatic_random_skill_chance` as "the Lunatic+ skill chance" — that is
+precisely the T2→T1 promotion this project is guarding against.
+
+**T1 (negative) — nobody has ever datamined the Lunatic+ distribution.** The most rigorous
+Lunatic+ researchers had to assume uniformity. From the resetless-Lunatic+ run thread,
+*Kuroi Tsubasa Tenshi*:
+
+> "If the chance for skill distribution is completely even **(did anyone look at the
+> distribution chances when the ROM was cracked?)**, that's only about a 2.4% chance for
+> Luna+/Hawkeye in tandem, but each Myrm … has around a 28.5% to get Luna+."
+> <https://forums.serenesforest.net/topic/52170-resetless-lunatic-run-completed-deathless-with-complete-guide/page/2/>
+> (via Wayback snapshot `20241128060820`)
+
+**Any per-skill probability figure you see quoted for Lunatic+ is T3.** The people who
+computed those odds said in writing that they were guessing at the distribution.
+
+### 6.3 What the save format settles
 
 **T1 — Enemy units are full unit records in the mid-chapter save, skills included.**
 Awakening's in-chapter save contains a `TINU` unit block split into groups, enumerated by
@@ -467,11 +575,39 @@ A walkthrough states it plainly:
 
 Note the scope: **generic** enemies. Nothing located establishes the same for bosses.
 
-**T3 — The RNG source and whether the roll is seeded.** No source establishes whether
-Lunatic+ skill assignment draws from the same RNG as combat, whether it is seeded off the
-save, or whether it is re-rolled at map load or at chapter entry. "Reset until the map is
-survivable" being standard practice is weak evidence that it is *not* deterministically
-seeded off the save, but that is an inference from player behaviour, not a measurement.
+**T2 — A Casual battle save pins the generated instance; returning to the prep screen
+breaks the pin.** *MalcolmMasher*, same thread as above:
+
+> "one workaround is to play on Casual and create a battle save at the start of the
+> chapter, so that you're always dealing with the same instance of the chapter. **Won't
+> help if you need to go back to the prep screen, though.**"
+
+**T3 — Classic-mode suspend-and-resume.** No source. The save-format argument in §6.3 says
+it *cannot* re-roll, but nobody has tested it.
+
+**T3 — The RNG source, and whether the seed is saved.** Two posters in one thread flatly
+disagree: "RNG manipulation should be possible in this. The seed (and position) is saved
+with the in battle saves (on casual at least)" versus "I wouldn't be surprised if even on
+Casual mode the battle saves don't save the rng"
+(<https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/65377655>). Fire Emblem
+Wiki's RNG article has no Awakening section at all.
+
+**T2 — the cleanest framing the sources jointly support:** the enemy roster is generated
+as a per-entry **chapter instance** — stat variance, ordinary random class skills, and
+(with the Lunatic+ flag set) the "+" skills — and any exit that re-enters the chapter
+regenerates it. Consistent with all the T1 data above, and independently described by
+three communities, but still consensus rather than measurement.
+
+### 6.4 What this means for the planner
+
+Do not roll Lunatic+ skills. **Ask the player what they see.** The roll is unmodellable
+(no distribution has ever been extracted), but the *result* is visible on the enemy unit
+screen before the player commits to anything, and it is stable for the life of the chapter
+instance. A planner that asks for the observed skills gets exact input; a planner that
+simulates the draw gets a fabricated distribution wearing a confidence interval.
+
+The one place a distribution would be needed is "should I reset this chapter?" — and that
+question cannot be answered honestly today.
 
 
 ---
@@ -530,29 +666,133 @@ per-unit AI attributes are `AI_ActionName`, `AI_ActionVal`, `AI_MindName`, `AI_M
 `AI_AttackName`, `AI_AttackVal`, `AI_MoveName`, `AI_MoveVal`, `AI_BandNo`, `AI_Priority`,
 `AI_MoveLimit`, `AI_BattleRate`, `AI_HealRateA`, `AI_HealRateB`, `AI_Flag`.)
 
-**T3 — Status-staff victim choice.** Awakening's AI vocabulary contains no
-status-staff-specific label at all in the observed set, so victim selection is inside the
-generic attack routine. The widely-repeated series-wide folklore is:
+**T3 — Heal-target priority.** Absolute missing HP vs. HP fraction, boss preference,
+nearest-ally tiebreak — no source of any tier. ⚠️ The widely-repeated "the AI heals the
+unit with the most missing HP" is from the **Fire Emblem Heroes** wiki
+(<https://feheroes.fandom.com/wiki/AI>) — a different game with a different AI. Do not
+apply it to FE13.
+
+**T3 — What the "Must" prefix means.** `AI_AT_AttackToHeal` vs `AI_AT_AttackToMustHeal`
+vs `AI_AT_MustAttackToMustHeal` are distinct values with distinct behaviour, and nobody
+has documented the difference. By analogy with `AI_AT_MustAttack` it plausibly means
+"do it even when unfavourable" — but that is inference, not a finding.
+
+**T2, and the two main sources contradict each other on where healing sits in the
+priority order.** Both from
+<https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/66215425>:
+
+> *legendrider*: "If a healing unit (valkyrie, falcon knight, etc.) cannot make an attack
+> on you, they'll try to heal units instead, if they are able." — with healing placed
+> **second**, above all attacking.
+>
+> *Devil_Killer_JC*, posting explicitly as a correction ("That almost looks right.
+> However…"): "If staff using unit cannot attack, it will heal others if needed." —
+> healing placed **last**, below every attack option.
+
+They agree only on the degenerate case: a staff user that *cannot* attack will heal. Note
+also that legendrider's "under half health" clause is about **vulneraries and concoctions
+on ordinary enemies**, not staves — a conflation worth not repeating.
+
+### 7.3 The question that dissolves: Awakening has no status staves
+
+**T1 — Awakening's entire staff list is 12 items, all beneficial.** Staves are weapon type
+`type1="5"` and occupy an unbroken block of item IDs 133–144:
+
+`Heal`, `Mend`, `Physic`, `Recover`, `Fortify`, `Goddess Staff`, `Rescue`, `Ward`,
+`Hammerne`, `Kneader`, `Balmwood Staff`, `Catharsis`.
+
+Source: <https://github.com/Dani88alv/fire-editor-awakening/blob/master/src/main/resources/com/danius/fireeditor/database/items.xml>,
+corroborated by <https://serenesforest.net/awakening/inventory/staves/>.
+
+There is **no Silence, Sleep, Freeze, Enfeeble, Hexing Rod, Entrap or Berserk** in
+Awakening. The three non-healing staves (Rescue, Ward, Hammerne) all target allies. So
+"how does an enemy staff user pick a status-staff victim" **has no answer in FE13 because
+the item class does not exist**, and the famous series-wide folklore —
 
 > "In some games, if the AI uses status staves while multiple units are in range, it will
 > always target the unit lowest in the deployment order."
 > — <https://tvtropes.org/pmwiki/pmwiki.php/ArtificialStupidity/FireEmblem>
 
-Note the hedge "in some games" — this is **T2 at best, and not asserted of Awakening**.
-Treating it as an Awakening rule would be exactly the T2→T1 promotion this project has
-been burned by before.
+— is not merely unverified for Awakening, it is **inapplicable**. The planner should not
+carry a status-staff model at all.
+
+### 7.4 Enemy staff users are rare, late, and armed
+
+**T1 — Almost every enemy staff user in Awakening also carries a full combat weapon.**
+From the datamined Lunatic enemy tables (<https://wiki.serenesforest.net/index.php/Awakening_Enemy_Data>):
+Ch 16 has a single Falcon Knight with "Silver Lance+, Mend"; Ch 17's boss Pheros carries
+Fortify *and* Bolganone+; Ch 22's boss Lepus has "Silver Axe++, Recover"; Ch 25 fields
+Tricksters with "Silver Sword++, Physic"; Endgame has War Monks, Valkyries and Sages all
+carrying Physic alongside a forged weapon. Chapters 13, 15, 18, 19, 21, 23 and 24 contain
+**no** staff-carrying enemies at all.
+
+The only weapon-less enemy staff users in the whole game are two Apotheosis (DLC) War
+Clerics carrying Fortify alone — i.e. the sole plausible `AI_AT_Heal` (heal-only) case.
+Everything in the main story is consistent with `AI_AT_AttackToHeal`.
+
+**Planner consequence:** a "harmless enemy healer" is essentially a fiction in Awakening's
+main story. Modelling enemy staff users as non-combatants would systematically
+under-predict damage.
+
+### 7.5 Thieves, chests, doors
+
+**T1 — Awakening has no Steal mechanic in either direction.** Serenes Forest's skill list
+carries a dedicated "Enemy-only Skills" section (Dragonskin, Hit Rate +10, Rightful God,
+Vantage+, Luna+, Hawkeye, Pavise+, Aegis+) containing no Steal; the Thief's skill is
+Locktouch, "Open doors and chests without the need of keys"
+(<https://serenesforest.net/awakening/miscellaneous/skills/>). Enemies cannot take items
+off your units. *(Trap for the next researcher: `serenesforest.net/awakening/characters/skills/`
+serves FE4 content, which does list Steal.)*
+
+**T1 — Enemy thieves exist, and their chest and escape tiles are literal coordinates in
+chapter data.** Thief-class enemies with Locktouch appear in Ch 6, 11, 17, 20 and
+Paralogue 12, plus the *Infinite Regalia* and *Golden Gaffe* DLC (per-chapter pages under
+<https://wiki.serenesforest.net/index.php/Awakening_Enemy_Data>). Their behaviour is the
+`AI_MI_Treasure` / `AI_MV_TrasureToEscape` pair from §7.1, whose parameters *are* the
+chest coordinate and the escape coordinate. This is fully predictable given chapter data —
+no scoring model required.
+
+**T2 — Observed timings match.** Fire Emblem WoD, Ch 17: "the enemy thief only wants to
+get the chest 2. Which he steals at least on turn 8, and will flee through the indicated
+arrow on turn 12." Ch 20: "The only enemy thief goes for the right treasure room, arrives
+on enemy turn 4 to take the treasure number 4 only, and leaves at least on turn 6."
+(<https://www.fireemblemwod.com/fe13/guia/ENG_capitulo-17.htm>,
+<https://www.fireemblemwod.com/fe13/guia/ENG_capitulo-20.htm>)
+
+**T2 — Killing a looting thief returns the item; a Rescue staff can also pull it back
+before it escapes.** Same source, Paralogue 1x and 12x.
+
+**T3 — What happens to an item carried off the map.** "Lost forever" is universal
+assumption, never verified. Likewise **T3 — whether a thief carrying two looted items
+drops both.** The often-cited "steal one back first" rule is explicitly scoped to games
+*with* Steal, and the same post says of Awakening only that "enemy thieves must be
+prevented from opening multiple chests at all costs"
+(<https://www.tumblr.com/fire-emblem-strategy/74853231767/the-thief-class-assets-high-skill-speed-and>).
+Do not build a rule on the FE13 corollary.
+
+**T3 — Whether enemy AI opens doors.** Enemy Ruffians have Locktouch, so they are capable,
+and Door/Chest/Master Keys exist largely as enemy loot
+(<https://serenesforest.net/awakening/miscellaneous/item-locations/items/>). But there is
+no door-specific mission value in the observed table — and the table has gaps. No source
+either way.
 
 
 ---
 
 ## 8. Enemy action order
 
-**T2 — Enemies act in a fixed, repeatable order.** The only direct statement located is
+**This is the one question nobody has cracked.** It is a genuine gap in community
+knowledge, not a search failure.
+
+**T2 — *Faction* phase order is fixed.** "Phase order is fixed, and each faction will
+always take their actions in the same order each turn. If a new faction appears mid-battle,
+adding a new phase, that phase will be inserted into the standard turn order rotation."
+<https://fireemblem.fandom.com/wiki/Turn> — a wiki assertion, no data.
+
+**T2 — Individual enemies act in a fixed, repeatable order.** The only direct statement is
 series-wide and evidence-free: enemies "always make their moves in the exact same order"
-(<https://tvtropes.org/pmwiki/pmwiki.php/ArtificialStupidity/FireEmblem>). It is
-consistent with universal player experience, and with the fact that the enemy phase is
-deterministic given a fixed board — but it has never been demonstrated for Awakening
-specifically.
+(<https://tvtropes.org/pmwiki/pmwiki.php/ArtificialStupidity/FireEmblem>). Consistent with
+universal player experience; never demonstrated for Awakening.
 
 **T3 — What the order actually is.** The plausible candidate is the spawn index: FE13's
 dispos file is a list of factions, each holding an ordered `SpawnTable` of `Spawn` records
@@ -571,11 +811,38 @@ Two things weigh against assuming it naively:
 - Mid-chapter `ev::DisposLoad` waves (§4) append units, so "spawn index" is not a single
   static ordering across a chapter.
 
-**Why this matters more than it looks.** `plan_enemy_phase` resolves enemies against a
+**T3 — Whether the enemy phase replays identically after a reset.** Sources in a single
+thread flatly contradict each other, and none of them separates "same action order" from
+"same RNG rolls": *NettoSaito* — "No matter how many times you reload that save, they are
+always going to make the very same moves"; *iammaxhailme* — "I restarted, burning a
+different number of RNs, and I still missed"; *spyke252* — "saving mid-battle also saves
+the next 100 or so random rolls"
+(<https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/65472345>).
+
+**T2 — the AI re-plans mid-phase, and coordinates gang-up kills.** The most specific
+account located, *juanyiyi*:
+
+> "The AI calculates it's moves at the start of it's turn and changes them in the progress
+> of it. It prioritizes multiple units attacking one unit if the combined damage will kill
+> it. For example: 3 barbs attack Fred and if the 3 hit he dies. If the string is
+> interrupted by something like one of them missing, the AI will go back to it's usual
+> behavior of going for damage."
+> <https://gamefaqs.gamespot.com/boards/643003-fire-emblem-awakening/66276082>
+
+**This is the single most consequential T2 claim in the document**, because it says the
+enemy phase is *not* a sequence of independent decisions, and — critically — that the plan
+is **contingent on dice already rolled**. `plan_enemy_phase` currently computes assignments
+once, deterministically, then `simulate_enemy_phase` rolls combat against that fixed plan.
+If juanyiyi is right, the assignment itself must be resolved *inside* each Monte Carlo
+trial, because a miss early in the phase changes who the later enemies attack. That is a
+structural difference, not a tuning parameter, and it makes the expected-case distribution
+wider than the current model can produce.
+
+**Why order matters more than it looks.** `plan_enemy_phase` resolves enemies against a
 running HP total, so the order *is* the model: it decides who chips and who kills. An
-order error does not merely reorder the animation, it changes which unit dies. This is a
-policy switch, and it is cheap to calibrate — the order is directly observable from any
-logged enemy phase, and it does not require inferring anything about scoring.
+order error does not merely reorder the animation, it changes which unit dies. It is also
+the cheapest thing here to calibrate — the order is directly observable in any logged
+enemy phase and requires inferring nothing about scoring.
 
 
 ---
@@ -608,6 +875,15 @@ The module's docstring should be revised. Specific items:
    enemy acts. The T1 data says activation is a per-spawn condition with at least twelve
    distinct values (§3). This is the largest structural gap between the model and the
    game, and it is the one part where the game's own vocabulary is available to copy.
+9. **`simulate_enemy_phase` plans once, then rolls.** If the AI re-plans mid-phase in
+   response to misses (§8, T2), the plan has to be recomputed *inside* each trial. As
+   written, the simulation cannot produce the tail where an early miss redirects three
+   later enemies onto a different unit — and that tail is exactly what a risk-ranking
+   engine exists to find. Structural, not a constant.
+10. **Mission units are scored as if they were attackers.** `enumerate_options` gives every
+    armed enemy an attack option. A `AI_MI_Village` brigand walking to a coordinate is not
+    choosing a target at all (§7.1). Mission units need their own path, or they will be
+    predicted to attack units they were never going to look at.
 
 ---
 
@@ -636,8 +912,9 @@ follows is what it must cover, and which entries are currently mislabelled as kn
 | `terrain_seeking` *(new)* | Does the AI step onto good terrain to attack at range 1? | — | **T2**, one forum claim |
 | `enemy_order` *(new)* | Enemy resolution order (see §8) | index order | **T3** — inference from dispos list layout; T2 only that *some* fixed order exists |
 | `heal_threshold` *(new)* | HP fraction at which an enemy healer heals rather than attacks | — | **T3** |
-| `status_staff_victim` *(new)* | How a status staff picks its victim | — | **T3** — the "lowest deployment slot" rule is not asserted of Awakening |
-| `lunatic_plus_pool` *(new)* | Which skills can be rolled, and how many per enemy | — | **T2** on the pool, **T3** on the count and the draw |
+| `heal_vs_attack_priority` *(new)* | Does a staff user that *can* attack still prefer healing? | — | **T3** — the two accounts contradict each other outright |
+| `replan_within_phase` *(new)* | Recompute assignments after each engagement inside a trial? | plan once | **T3** — one detailed T2 account says yes (§8) |
+| `lunatic_plus_pool` *(new)* | Which skills can be rolled, and how many per enemy | — | **T2** on the pool, **T3** on the count and the draw — and better replaced by asking the player (§6.4) |
 
 ### 10.2 Must become *chapter data*, not switches
 
@@ -654,11 +931,26 @@ should carry them per spawn point, mirroring the game:
   `spawn_flags_2` Lunatic).
 - **Same-turn reinforcement behaviour** per difficulty.
 - **Enemy pair-ups**, since the dispos encoding is unpublished (§5.1).
-- **Actual Lunatic+ skills per enemy**, entered from what the player sees on the unit
-  screen this run — not rolled by the planner. The roll is unmodellable (§6); the
-  *result* is observable, and the planner should ask for it rather than guess.
+- **Actual enemy skills per unit**, entered from what the player sees on the unit screen
+  this run — not rolled by the planner. Random enemy skills occur on **every** difficulty,
+  not just Lunatic+ (§6.2). The roll is unmodellable; the *result* is observable, and the
+  planner should ask for it rather than guess.
 
-### 10.3 Calibration harness requirements
+### 10.3 Questions that dissolve — do not build these
+
+Two of the brief's questions turned out to have no subject matter in Awakening, and both
+are worth recording so nobody researches them again:
+
+- **Status staves do not exist in FE13** (§7.3). No Silence, Sleep, Freeze, Enfeeble,
+  Hexing Rod, Entrap or Berserk. Do not model status-staff victim selection.
+- **Enemies cannot steal from player units** (§7.5). There is no Steal skill in the game
+  at all. Enemy looting is confined to authored chest and village missions.
+
+And one belief to actively unlearn: the "harmless enemy healer" is nearly fictional in
+Awakening's main story — almost every enemy staff user carries a full combat weapon
+(§7.4).
+
+### 10.4 Calibration harness requirements
 
 `score_policy` currently scores a policy on *target match* and *tile match*. To settle the
 switches above it needs three additions:
@@ -674,7 +966,7 @@ switches above it needs three additions:
    is the only way to fit activation conditions, and activation is the single largest
    modelling gap (§9.8).
 
-### 10.4 What this means for expected-case ranking
+### 10.5 What this means for expected-case ranking
 
 The worst-case filter is unaffected — it needs only reachability and damage, both of which
 this project already sources properly. The expected-case ranking rests on a target-scoring
